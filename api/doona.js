@@ -1,21 +1,70 @@
-// Boot without third-party imports. GET deliberately reveals no account or credential data.
-const version = "0.1.2";
-async function verify(token, projectId) {
-  let verifier;
+import { jwtVerify, importX509 } from "jose";
+const version = "0.1.3";
+const endpoint =
+  "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+let certs,
+  expires = 0,
+  pending;
+async function publicKey({ kid, alg }) {
+  if (alg !== "RS256" || typeof kid !== "string" || !kid)
+    throw Error("Invalid token header");
   try {
-    const [{ getApps, initializeApp }, { getAuth }] = await Promise.all([
-      import("firebase-admin/app"),
-      import("firebase-admin/auth"),
-    ]);
-    const app =
-      getApps().find((x) => x.name === "hamkhan") ??
-      initializeApp({ projectId }, "hamkhan");
-    verifier = getAuth(app);
-  } catch (error) {
-    console.error("HK_AUTH_INIT", error?.code || error?.name);
-    throw Object.assign(new Error("auth init"), { stage: "AUTH_INIT" });
+    if (!certs || expires <= Date.now()) {
+      pending ??= (async () => {
+        const response = await fetch(endpoint, {
+          redirect: "error",
+          signal: AbortSignal.timeout(9000),
+        });
+        if (!response.ok) throw Error("Certificates unavailable");
+        const keys = await response.json();
+        if (
+          !keys ||
+          !Object.values(keys).some(
+            (x) => typeof x === "string" && x.includes("BEGIN CERTIFICATE"),
+          )
+        )
+          throw Error("Missing certificates");
+        const seconds = Number(
+          response.headers.get("cache-control")?.match(/max-age=(\d+)/i)?.[1] ||
+            0,
+        );
+        expires =
+          Date.now() +
+          Math.max(0, seconds - Number(response.headers.get("age") || 0)) *
+            1000;
+        certs = keys;
+      })().finally(() => {
+        pending = undefined;
+      });
+      await pending;
+    }
+    if (Object.hasOwn(certs, kid)) return await importX509(certs[kid], "RS256");
+  } catch {
+    throw Object.assign(Error("Certificate service unavailable"), {
+      stage: "GOOGLE_CERTS",
+    });
   }
-  return verifier.verifyIdToken(token);
+  throw Error("Unknown signing key");
+}
+export async function verify(token, projectId, key = publicKey) {
+  const { payload } = await jwtVerify(token, key, {
+    algorithms: ["RS256"],
+    issuer: "https://securetoken.google.com/" + projectId,
+    audience: projectId,
+    requiredClaims: ["sub", "auth_time", "iat", "exp"],
+  });
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    payload.aud !== projectId ||
+    typeof payload.sub !== "string" ||
+    !payload.sub ||
+    payload.sub.length > 128 ||
+    !Number.isInteger(payload.auth_time) ||
+    payload.auth_time > now ||
+    payload.iat > now
+  )
+    throw Error("Invalid Firebase claims");
+  return { uid: payload.sub, firebase: payload.firebase };
 }
 async function parseBody(req) {
   const body = req.body;
@@ -83,12 +132,12 @@ export async function handle(req, env, verify, send) {
   try {
     user = await verify(token, project);
   } catch (err) {
-    if (err?.stage === "AUTH_INIT")
+    if (err?.stage === "GOOGLE_CERTS")
       return [
         503,
         {
-          code: "AUTH_INIT",
-          error: "راه‌اندازی Firebase Admin انجام نشد · HK_AUTH_INIT",
+          code: "GOOGLE_CERTS",
+          error: "دریافت گواهی عمومی گوگل از سرور ممکن نشد · HK_GOOGLE_CERTS",
         },
       ];
     return fail(

@@ -63,7 +63,7 @@ test("only allowed upstream receives the application key, returns scores only", 
   }));
   assert.equal(bad, 502);
 });
-test("Vercel entry rejects invalid token via Firebase Admin", async () => {
+test("Vercel entry rejects invalid token via jose", async () => {
   Object.assign(process.env, env);
   let code = 0;
   await handler(req, {
@@ -81,7 +81,7 @@ test("real node http server: GET, POST, unsupported methods, no identity leak", 
   t.after(() => server.close());
   const url = "http://127.0.0.1:" + server.address().port + "/api/doona";
   const health = await fetch(url);
-  assert.deepEqual(await health.json(), { ok: true, version: "0.1.2" });
+  assert.deepEqual(await health.json(), { ok: true, version: "0.1.3" });
   const post = await fetch(url, { method: "POST", body: '{"check":true}' });
   assert.equal(post.status, 401);
   assert.ok((await post.json()).error);
@@ -104,4 +104,49 @@ test("body parser failures are contained", async () => {
     },
   );
   assert.equal(code, 400);
+});
+import { verify } from "../api/doona.js";
+import { SignJWT, generateKeyPair } from "jose";
+test("Firebase format verification including owner, provider, issuer and time checks", async () => {
+  const { privateKey, publicKey } = await generateKeyPair("RS256");
+  const now = Math.floor(Date.now() / 1000);
+  const sign = (changes) =>
+    new SignJWT({
+      sub: "user",
+      firebase: { sign_in_provider: "google.com" },
+      iss: "https://securetoken.google.com/project",
+      aud: "project",
+      iat: now,
+      auth_time: now - 5,
+      exp: now + 600,
+      ...changes,
+    })
+      .setProtectedHeader({ alg: "RS256", kid: "test" })
+      .sign(privateKey);
+  const check = async (changes) =>
+    handle(
+      {
+        ...req,
+        headers: { authorization: "Bearer " + (await sign(changes)) },
+        body: { check: true },
+      },
+      env,
+      (token, id) => verify(token, id, publicKey),
+      () => assert.fail(),
+    );
+  assert.equal((await check({}))[0], 200);
+  for (const change of [
+    { exp: now - 1 },
+    { iat: now + 600 },
+    { auth_time: now + 600 },
+    { iss: "other" },
+    { aud: "other" },
+    { sub: "" },
+  ])
+    assert.equal((await check(change))[0], 401);
+  for (const change of [
+    { sub: "other" },
+    { firebase: { sign_in_provider: "password" } },
+  ])
+    assert.equal((await check(change))[0], 403);
 });
