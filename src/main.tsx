@@ -1,0 +1,632 @@
+import React, { useState as state, useEffect as effect } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  BookOpen,
+  Plus,
+  Settings,
+  ArrowRight,
+  RefreshCw,
+  LogOut,
+  Search,
+  LibraryBig,
+  CloudCheck,
+  Archive,
+} from "lucide-react";
+import {
+  auth,
+  userChanged,
+  owner,
+  login,
+  logout,
+  put,
+  watch,
+  upload,
+  read,
+} from "./store";
+import { split, group, score, prepare } from "./engine";
+import { distinct, art, palettes } from "./art";
+import { extract } from "./import";
+import sample from "./sample.txt?raw";
+import "./style.css";
+const uid = () => crypto.randomUUID(),
+  fa = (n) => Number(n).toLocaleString("fa-IR"),
+  targets = [15, 25, 40, 60, 90];
+const statusText = (e) =>
+  e.code === "permission-denied"
+    ? "دسترسی رد شد. UID و قواعد Firestore را بررسی کن."
+    : e.message || "ارتباط برقرار نشد.";
+function Panel({ title, close, children }) {
+  return (
+    <div className="veil">
+      <section role="dialog" aria-label={title}>
+        <div className="line">
+          <h2>{title}</h2>
+          <button aria-label="بستن" onClick={close}>
+            ×
+          </button>
+        </div>
+        {children}
+      </section>
+    </div>
+  );
+}
+function Cover({ book: b }) {
+  const c = b.cover;
+  return (
+    <div
+      className="book"
+      style={{
+        background: palettes[c.pal][0],
+        color: [1, 3, 5, 7, 9, 12, 14].includes(c.pal) ? "#fff8e9" : "#202928",
+      }}
+    >
+      <div className="caption">
+        <strong>{b.title}</strong>
+        <small>{b.author}</small>
+      </div>
+      <svg
+        viewBox="0 137 320 314"
+        dangerouslySetInnerHTML={{ __html: art(c) }}
+      />
+      <div className="line spine">
+        <span>هم‌خوان</span>
+        <span>{b.progress ? fa(b.progress) + "٪" : ""}</span>
+      </div>
+    </div>
+  );
+}
+function App() {
+  const [user, loginState] = state<any>(auth ? undefined : null),
+    [error, fail] = state(""),
+    [books, setBooks] = state<any[]>([]),
+    [panel, show] = state(""),
+    [query, search] = state(""),
+    [archive, toggle] = state(false),
+    [reading, frame] = state(""),
+    [busy, working] = state(""),
+    [pick, choose] = state<any>(null),
+    [runs, history] = state<any[]>([]);
+  const [title, name] = state(""),
+    [author, by] = state(""),
+    [raw, text] = state(""),
+    [foot, notes] = state(""),
+    [target, amount] = state(40),
+    [smart, ai] = state(false),
+    [model, engine] = state(localStorage.getItem("model") || "gpt-6-luna"),
+    [key, token] = state(localStorage.getItem("doona") || "");
+  const [runsReady, gotRuns] = state(false);
+  const [ready, loaded] = state(false);
+  const report = (e) =>
+    fail(
+      e instanceof TypeError && e.message.includes("fetch")
+        ? "درخواست شبکه انجام نشد. اتصال و اجازهٔ دسترسی مستقیم به دونا را بررسی کن."
+        : statusText(e),
+    );
+  effect(() => {
+    if (auth)
+      return userChanged((u) => {
+        loginState(u);
+        if (!u || u.uid !== owner) {
+          setBooks([]);
+          loaded(false);
+          frame("");
+          show("");
+          choose(null);
+          history([]);
+          delete (window as any).readerBridge;
+        }
+      });
+  }, []);
+  effect(() => {
+    if (auth && (!user || user.uid !== owner)) return;
+    return watch(
+      "books",
+      (data) => {
+        setBooks(data.sort((a, b) => b.time - a.time));
+        loaded(true);
+      },
+      report,
+    );
+  }, [user]);
+  effect(() => {
+    if (!pick || panel !== "book") return;
+    return watch(
+      "books/" + pick.id + "/runs",
+      (r) => {
+        history(r.sort((a, b) => b.time - a.time));
+        gotRuns(true);
+      },
+      report,
+    );
+  }, [pick?.id, panel]);
+  effect(() => {
+    if (!reading) return;
+    const bridge = (window as any).readerBridge;
+    return watch(
+      bridge.path + "/reactions",
+      (r) => {
+        const list = r.sort(
+          (a, b) => a.time - b.time || a.id.localeCompare(b.id),
+        );
+        bridge.state.list = list;
+        bridge.receive?.(list);
+      },
+      report,
+    );
+  }, [reading]);
+  async function work(fn) {
+    fail("");
+    working("در حال آماده‌سازی…");
+    try {
+      await fn();
+    } catch (e) {
+      report(e);
+    } finally {
+      working("");
+    }
+  }
+  function open(b) {
+    gotRuns(false);
+    choose(b);
+    history([]);
+    show("book");
+  }
+  async function start(b, run?, source?) {
+    const data = source || (await read(b.id)),
+      id = run?.id || uid(),
+      path = "books/" + b.id + "/runs",
+      units = data.units;
+    if (!run) {
+      run = {
+        id,
+        time: Date.now(),
+        i: 0,
+        max: 0,
+        done: false,
+        final: "",
+        target: b.target,
+        keep: [],
+      };
+      await put(path, id, run);
+    }
+    let version = 0;
+    function mount() {
+      const ends = group(units, run.target, run.keep);
+      let last = 0;
+      const continued: boolean[] = [];
+      const lines = ends.map((limit, i) => {
+        const para: string[][] = [];
+        continued[i] = !units[last].p;
+        for (const x of units.slice(last, limit)) {
+          if (!para.length || x.p) para.push([]);
+          para.at(-1)!.push(x.text);
+        }
+        last = limit;
+        return para;
+      });
+      const parts = lines.map((list) =>
+        list.map((a) => a.join(" ")).join("\n"),
+      );
+      const bridge: any = {
+        parts,
+        lines,
+        continued,
+        book: b.id,
+        title: b.title,
+        foot: data.foot,
+        id,
+        font: b.font,
+        target: run.target,
+        tint: palettes[b.cover.pal][1],
+        path: path + "/" + id,
+        state: { ...run, list: [] },
+        exit() {
+          frame("");
+          show("");
+          delete (window as any).readerBridge;
+        },
+        append(item) {
+          put(path + "/" + id + "/reactions", item.id, item).catch(report);
+        },
+        resize(n) {
+          run.keep = ends.slice(0, run.max + 1);
+          run.target = n;
+          put(path, id, { keep: run.keep, target: n }).catch(report);
+          mount();
+        },
+        persist(s) {
+          const changes: any = {};
+          for (const field of ["i", "max", "done", "final"])
+            if (s[field] !== undefined && s[field] !== run[field])
+              changes[field] = s[field];
+          if (!Object.keys(changes).length) return;
+          Object.assign(run, changes);
+          run.time = Date.now();
+          put(path, id, { ...changes, time: run.time }).catch(report);
+          put("books", b.id, {
+            progress: Math.round((100 * ends[run.max]) / units.length),
+            time: run.time,
+          }).catch(report);
+        },
+      };
+      (window as any).readerBridge = bridge;
+      show("");
+      frame(id + "-" + ++version);
+    }
+    mount();
+  }
+  async function add() {
+    const input = prepare(raw, false);
+    if (!input.body || !title.trim()) throw Error("عنوان و متن را وارد کن.");
+    const a = split(input.body),
+      cover = distinct(books.map((b) => b.cover)),
+      res = smart
+        ? await score(a, model, key, working)
+        : { units: a, design: undefined };
+    if (res.design) {
+      cover.pal = res.design.palette;
+      cover.layout = res.design.layout;
+    }
+    let b = {
+      id: uid(),
+      time: Date.now(),
+      title: title.trim(),
+      author: author.trim(),
+      cover,
+      target,
+      font: res.design?.font || "",
+      archived: false,
+      progress: 0,
+    };
+    const data = {
+      units: res.units,
+      foot: [foot, input.foot].filter(Boolean).join("\n"),
+    };
+    working("ذخیره در کتابخانه…");
+    await upload(b, data);
+    text("");
+    name("");
+    by("");
+    notes("");
+    ai(false);
+    await start(b, undefined, data);
+  }
+  if (auth && (!user || user.uid !== owner))
+    return (
+      <main className="login">
+        <BookOpen size={48} />
+        <h1>هم‌خوان</h1>
+        {user === undefined ? (
+          "…"
+        ) : user ? (
+          <>
+            <p>شناسهٔ حساب برای تنظیم دسترسی شخصی</p>
+            <code>{user.uid}</code>
+            <p>این شناسه را در قواعد و متغیر محیطی مالک وارد کن.</p>
+            <button onClick={() => logout()}>خروج</button>
+          </>
+        ) : (
+          <button className="primary" onClick={() => login().catch(report)}>
+            ورود با گوگل
+          </button>
+        )}
+        <p>{error}</p>
+      </main>
+    );
+  const shown = books.filter(
+    (b) =>
+      !!b.archived === archive && (b.title + " " + b.author).includes(query),
+  );
+  const close = () => {
+    if (!busy) show("");
+  };
+  const msg = error && (
+    <button className="err" onClick={() => fail("")}>
+      {error} ×
+    </button>
+  );
+  if (reading)
+    return (
+      <>
+        {msg}
+        <iframe key={reading} title="خواندن" src="/reader.html" />
+      </>
+    );
+  return (
+    <>
+      <header>
+        <nav className="line wrap">
+          <strong className="brand">
+            <BookOpen />
+            هم‌خوان
+          </strong>
+          <div className="fill" />
+          <small>
+            {auth ? (
+              <>
+                <CloudCheck size={16} /> حساب شخصی
+              </>
+            ) : (
+              "فقط روی این دستگاه"
+            )}
+          </small>
+          <button title="تنظیمات" onClick={() => show("prefs")}>
+            <Settings />
+          </button>
+          {auth && (
+            <button title="خروج" onClick={() => logout()}>
+              <LogOut />
+            </button>
+          )}
+        </nav>
+      </header>
+      <main className="wrap">
+        <div className="line tools">
+          <h1>
+            {archive ? "بایگانی" : "کتابخانه"} <small>{fa(shown.length)}</small>
+          </h1>
+          <div className="fill" />
+          <label className="search">
+            <Search size={19} />
+            <input
+              placeholder="نام کتاب یا نویسنده"
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+          </label>
+          <button
+            title={archive ? "کتابخانه" : "بایگانی"}
+            onClick={() => toggle(!archive)}
+          >
+            {archive ? <LibraryBig /> : <Archive />}
+          </button>
+          <button className="primary" onClick={() => show("add")}>
+            <Plus />
+            داستان تازه
+          </button>
+        </div>
+        {!ready ? (
+          <p>در حال دریافت کتابخانه…</p>
+        ) : !books.length ? (
+          <div className="intro">
+            <div className="sample">
+              <Cover
+                book={{
+                  title: "اتاق پرنده‌ها",
+                  author: "داستان نمونه",
+                  cover: {
+                    layout: 3,
+                    style: 0,
+                    count: 5,
+                    seed: 10938,
+                    angle: 0,
+                    soft: 0,
+                    spread: 90,
+                    pal: 1,
+                    size: 100,
+                    deviation: 26,
+                  },
+                }}
+              />
+            </div>
+            <div>
+              <small>نخستین خوانش</small>
+              <h2>کتابخانه‌ات را با یک داستان شروع کن.</h2>
+              <p>
+                متن خودت را وارد کن یا با «اتاق پرنده‌ها» خواندن و ثبت واکنش را
+                امتحان کن.
+              </p>
+              <button
+                className="primary"
+                onClick={() => {
+                  text(sample);
+                  name("اتاق پرنده‌ها");
+                  by("داستان نمونه");
+                  notes("");
+                  ai(false);
+                  show("add");
+                }}
+              >
+                امتحان با داستان نمونه
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="grid">
+            {shown.map((b) => (
+              <button className="tile" key={b.id} onClick={() => open(b)}>
+                <Cover book={b} />
+              </button>
+            ))}
+            {!shown.length && <p>داستانی پیدا نشد.</p>}
+          </div>
+        )}
+      </main>
+      {panel === "prefs" && (
+        <Panel title="مدل و حساب" close={close}>
+          <p>
+            {auth
+              ? "کتاب‌ها و واکنش‌های ثبت‌شده با حساب گوگل همگام می‌شوند."
+              : "تنظیمات Firebase کامل نیست. داده‌ها فقط در این مرورگر ذخیره می‌شوند و به حساب منتقل نخواهند شد."}
+          </p>
+          <label>
+            مدل دونا
+            <select value={model} onChange={(e) => engine(e.target.value)}>
+              {["gpt-6-luna", "claude-haiku-5-5", "gpt-oss-120b"].map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            کلید شخصی دونا
+            <input
+              type="password"
+              autoComplete="off"
+              value={key}
+              onChange={(e) => token(e.target.value.trim())}
+            />
+          </label>
+          <p>
+            کلید در localStorage این دستگاه می‌ماند و برای اسکریپت‌های این دامنه
+            قابل خواندن است. فقط روی دستگاه شخصی ذخیره کن. برای حذف، کادر را
+            خالی کن و ذخیره را بزن.
+          </p>
+          <button
+            className="primary"
+            onClick={() => {
+              localStorage.setItem("model", model);
+              if (key) localStorage.setItem("doona", key);
+              else localStorage.removeItem("doona");
+              close();
+            }}
+          >
+            ذخیره
+          </button>
+        </Panel>
+      )}
+      {panel === "add" && (
+        <Panel title="افزودن داستان" close={close}>
+          <fieldset disabled={!!busy}>
+            <label>
+              فایل EPUB، DOCX، TXT یا Markdown
+              <input
+                type="file"
+                accept=".epub,.txt,.md,.markdown,.docx"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f)
+                    work(async () => {
+                      const input = prepare(await extract(f), false);
+                      name(f.name.replace(/\.[^.]+$/, ""));
+                      by("");
+                      text(input.body);
+                      notes(input.foot);
+                    });
+                }}
+              />
+            </label>
+            <div className="line">
+              <input
+                placeholder="عنوان داستان"
+                value={title}
+                maxLength={150}
+                onChange={(e) => name(e.target.value)}
+              />
+              <input
+                placeholder="نویسنده"
+                value={author}
+                onChange={(e) => by(e.target.value)}
+              />
+            </div>
+            <textarea
+              placeholder="متن داستان را اینجا بچسبان یا بعد از ورود فایل اصلاح کن…"
+              value={raw}
+              onChange={(e) => text(e.target.value)}
+            />
+            <div className="line">
+              <small>{fa(raw.match(/\S+/g)?.length || 0)} کلمه</small>
+              <button
+                onClick={() => {
+                  const p = prepare(raw, true);
+                  text(p.body);
+                  if (p.foot) notes(foot + "\n" + p.foot);
+                }}
+              >
+                اتصال سطرهای شکسته
+              </button>
+            </div>
+            <details open={!!foot}>
+              <summary>پانویس‌ها و پیوست‌های خارج از شمارش</summary>
+              <textarea value={foot} onChange={(e) => notes(e.target.value)} />
+            </details>
+            <label>
+              تعداد کلمهٔ هدف
+              <select value={target} onChange={(e) => amount(+e.target.value)}>
+                {targets.map((n) => (
+                  <option value={n} key={n}>
+                    {fa(n)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="line">
+              <input
+                type="checkbox"
+                checked={smart}
+                onChange={(e) => ai(e.target.checked)}
+              />
+              قطعه‌بندی و پیشنهاد تم با دونا
+            </label>
+            <small>
+              {smart
+                ? "متن اصلی برای پردازش به " +
+                  model +
+                  " فرستاده می‌شود. در صورت خطای شبکه این گزینه را خاموش کن."
+                : "قطعه‌بندی محلی با حفظ پاراگراف‌ها، بدون ارسال به مدل"}
+            </small>
+            <button className="primary" onClick={() => work(add)}>
+              {busy || "افزودن و خواندن"}
+            </button>
+          </fieldset>
+        </Panel>
+      )}
+      {panel === "book" && pick && (
+        <Panel title={pick.title} close={close}>
+          <div className="line record">
+            <div className="sample">
+              <Cover book={pick} />
+            </div>
+            <div className="actions">
+              <button
+                className="primary"
+                disabled={!!busy || !runsReady}
+                onClick={() => work(() => start(pick, runs[0]))}
+              >
+                {busy || "ادامهٔ خواندن"}
+              </button>
+              <button disabled={!!busy} onClick={() => work(() => start(pick))}>
+                خوانش جدید
+              </button>
+              <button
+                onClick={() => {
+                  const cover = distinct(books.map((b) => b.cover));
+                  choose({ ...pick, cover });
+                  put("books", pick.id, { cover }).catch(report);
+                }}
+              >
+                <RefreshCw size={17} />
+                طرح تازه
+              </button>
+              <button
+                onClick={() => {
+                  put("books", pick.id, { archived: !pick.archived }).catch(
+                    report,
+                  );
+                  close();
+                }}
+              >
+                {pick.archived ? "بیرون از بایگانی" : "بایگانی"}
+              </button>
+            </div>
+          </div>
+          <h3>خوانش‌ها</h3>
+          {runs.map((r, i) => (
+            <button
+              disabled={!!busy}
+              className="line run"
+              key={r.id}
+              onClick={() => work(() => start(pick, r))}
+            >
+              <span>{r.done ? "تمام‌شده" : "قطعهٔ " + fa(r.i + 1)}</span>
+              <small>{new Date(r.time).toLocaleString("fa-IR")}</small>
+            </button>
+          ))}
+        </Panel>
+      )}
+      {msg}
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
+if ("serviceWorker" in navigator && import.meta.env.PROD)
+  navigator.serviceWorker.register("/sw.js").catch(console.error);

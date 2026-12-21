@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1, interactive-widget=resizes-content"
+  /><title>هم‌خوان · اتاق پرنده‌ها</title>
+  <link rel="stylesheet" href="/fonts.css" /><style>
+    :root {
+      --bg: #f4efe5;
+      --paper: #fffdf6;
+      --ink: #302f2a;
+      --low: #746d61;
+      --green: #21594f;
+      --gold: #ab6c3e;
+      --pen: #324c68;
+      --rule: #84704d33;
+      --color: #fff;
+      color-scheme: light;
+    }
+    [data-t="light"] {
+      --bg: #f6f7f6;
+      --paper: #fff;
+      --low: #606d70;
+      --rule: #57656c29;
+      --ink: #262c2f;
+    }
+    [data-t="dark"] {
+      --bg: #242627;
+      --paper: #303335;
+      --ink: #e7e5df;
+      --low: #b2b4b1;
+      --rule: #ffffff24;
+      --green: #9dcfc1;
+      --pen: #c6dbf4;
+      --color: #193933;
+      --gold: #efb783;
+      color-scheme: dark;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font:
+        14px V,
+        sans-serif;
+      overflow: hidden;
+    }
+    button,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+      min-height: 42px;
+      padding: 0 11px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border-radius: 12px;
+      touch-action: manipulation;
+      white-space: nowrap;
+    }
+    button:hover,
+    select {
+      background: var(--rule);
+    }
+    button:disabled {
+      opacity: 0.35;
+    }
+    svg {
+      width: 21px;
+      height: 21px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      vertical-align: middle;
+    }
+    button:focus-visible {
+      outline: 2px solid var(--gold);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    #app {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      height: 100dvh;
+    }
+    header,
+    footer,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    header {
+      padding: 10px 4vw;
+      border-bottom: 1px solid var(--rule);
+      position: relative;
+      color: var(--green);
+    }
+    #bar {
+      position: absolute;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: var(--green);
+      transition: width 0.25s;
+    }
+    .brand {
+      font: bold 20px S;
+      gap: 9px;
+    }
+    .brand svg {
+      width: 32px;
+      height: 32px;
+    }
+    #count {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      color: var(--low);
+      font-size: 13px;
+    }
+    #tools {
+      gap: 2px;
+    }
+    main {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+      overflow-anchor: none;
+      mask-image: linear-gradient(
+        transparent,
+        #000 5px,
+        #000 calc(100% - 5px),
+        transparent
+      );
+      padding: 0 21px;
+    }
+    article {
+      max-width: var(--width);
+      margin: auto;
+      font:
+        var(--size) var(--story),
+        sans-serif;
+      line-height: var(--lh);
+      padding: clamp(24px, 6vh, 80px) 0 42vh;
+      overflow-wrap: anywhere;
+    }
+    h1 {
+      text-align: center;
+      font: bold 1.65em S;
+      margin: 0 0 1.15em;
+      color: var(--green);
+    }
+    .orn {
+      display: block;
+      width: 144px;
+      height: 42px;
+      margin: 0 auto 6px;
+      color: var(--gold);
+      stroke-width: 1.35;
+    }
+    p {
+      margin: 0 0 var(--gap);
+    }
+    article span {
+      transition: color var(--speed);
+      border-radius: 7px;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+    }
+    .old {
+      color: color-mix(in srgb, var(--ink) var(--past), transparent);
+    }
+    .hint {
+      color: var(--low);
+      cursor: pointer;
+    }
+    .muted {
+      background: linear-gradient(currentColor, currentColor) center/100%
+        var(--thick) no-repeat;
+      color: transparent;
+      background-image: linear-gradient(var(--ink), var(--ink));
+      opacity: var(--fade);
+      cursor: pointer;
+      user-select: none;
+      touch-action: manipulation;
+    }
+    #dock {
+      padding: 10px 18px max(10px, env(safe-area-inset-bottom));
+      position: relative;
+    }
+    #pile,
+    footer {
+      width: min(100%, var(--pw));
+      margin: auto;
+      position: relative;
+    }
+    #pile:before {
+      content: "";
+      position: absolute;
+      inset: 4px 6px -5px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      transform: rotate(-0.55deg);
+      box-shadow: 0 5px 9px #24170b0a;
+    }
+    #sheet {
+      background: var(--paper);
+      position: relative;
+      box-shadow:
+        0 5px 24px rgb(34 24 11 / var(--shadow)),
+        0 1px 3px #31261710;
+      border-radius: 3px;
+      touch-action: pan-y;
+      padding: 0 17px 9px;
+    }
+    #grip {
+      height: 34px;
+      display: grid;
+      place-items: center;
+      cursor: grab;
+      color: var(--gold);
+      touch-action: none;
+    }
+    #grip:before {
+      content: "";
+      width: 38px;
+      border-top: 3px solid var(--rule);
+      border-radius: 4px;
+    }
+    #grip svg {
+      position: absolute;
+      right: 16px;
+      width: 17px;
+    }
+    #note {
+      display: block;
+      width: 100%;
+      font:
+        var(--ns)/var(--nl) var(--note),
+        sans-serif;
+      color: var(--pen);
+      resize: none;
+      outline: none;
+      padding: 0 2px;
+      min-height: min(var(--nh), 14dvh);
+      max-height: 27dvh;
+      touch-action: pan-y;
+    }
+    #note::placeholder {
+      color: var(--low);
+      opacity: 0.72;
+      font-size: 0.92em;
+    }
+    #reactions {
+      overflow: auto;
+      scrollbar-width: none;
+      display: flex;
+    }
+    #reactions button {
+      font-size: 20px;
+      min-width: 42px;
+      padding: 0;
+    }
+    footer {
+      margin-top: 17px;
+      color: var(--low);
+    }
+    #next,
+    .solid,
+    #next:hover {
+      background: var(--green);
+      color: var(--color);
+      padding: 0 22px;
+      border-radius: 30px;
+    }
+    #next:hover {
+      filter: brightness(1.09);
+    }
+    #status {
+      font-size: 12px;
+      text-align: center;
+    }
+    #jump {
+      color: var(--gold);
+      font-size: 12px;
+    }
+    aside,
+    dialog {
+      background: var(--paper);
+      color: var(--ink);
+      border: 0;
+      box-shadow: 0 12px 45px #0002;
+      padding: 16px;
+      width: min(365px, 94vw);
+      overflow: auto;
+    }
+    aside {
+      position: fixed;
+      left: 0;
+      top: 0;
+      height: 100dvh;
+      z-index: 5;
+    }
+    aside .top {
+      position: sticky;
+      top: -16px;
+      background: var(--paper);
+      z-index: 2;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--rule);
+    }
+    dialog {
+      border-radius: 16px;
+      line-height: 2;
+      max-height: 83dvh;
+    }
+    dialog::backdrop {
+      background: #1524204d;
+    }
+    h3 {
+      margin: 14px 0 6px;
+      color: var(--green);
+    }
+    label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 5px;
+      min-height: 42px;
+    }
+    input {
+      accent-color: var(--green);
+      max-width: 41%;
+    }
+    output {
+      color: var(--gold);
+      min-width: 40px;
+      text-align: left;
+    }
+    select {
+      min-height: 34px;
+    }
+    .theme {
+      border: 1px solid var(--rule);
+      flex: 1;
+    }
+    .theme.on {
+      outline: 2px solid var(--green);
+    }
+    .small {
+      font-size: 12px;
+      color: var(--low);
+    }
+    #logs {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #app.narrow {
+      right: 365px;
+    }
+    @media (max-width: 600px) {
+      header {
+        padding: 4px 10px;
+      }
+      .brand {
+        font-size: 16px;
+        gap: 4px;
+      }
+      .brand svg {
+        width: 25px;
+      }
+      #tools button {
+        padding: 0 7px;
+        min-width: 35px;
+      }
+      #count {
+        left: 44%;
+        font-size: 12px;
+      }
+      #dock {
+        padding-inline: 13px;
+      }
+      footer button {
+        padding: 0 8px;
+      }
+      #next {
+        padding: 0 14px;
+      }
+      #status {
+        font-size: 11px;
+      }
+      article {
+        padding-top: 26px;
+      }
+    }
+    @media (max-height: 570px) {
+      header {
+        padding-block: 0;
+      }
+      #dock {
+        padding-block: 3px;
+      }
+      #grip {
+        height: 22px;
+      }
+      #note {
+        min-height: 30px;
+        max-height: 15dvh;
+      }
+      footer {
+        margin-top: 6px;
+      }
+      article {
+        padding-top: 14px;
+      }
+      h1 {
+        font-size: 1.2em;
+        margin-bottom: 12px;
+      }
+      .orn {
+        display: none;
+      }
+      #reactions button {
+        min-height: 33px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition: none !important;
+      }
+    }
+    @media (max-width: 370px) {
+      footer {
+        gap: 0;
+      }
+      footer button {
+        padding: 0 4px;
+      }
+      #tools button {
+        padding: 0 4px;
+        min-width: 30px;
+      }
+      .brand {
+        font-size: 0;
+      }
+      #count {
+        left: 49%;
+      }
+    }
+    @media (max-width: 600px),
+      (max-width: 960px) and (max-height: 510px) and (pointer: coarse) {
+      article {
+        font-size: calc(var(--size) * var(--m));
+        padding-top: calc(26px * var(--m));
+      }
+      main {
+        padding-inline: calc(21px * var(--m));
+      }
+      .orn {
+        height: calc(42px * var(--m));
+        margin-bottom: 3px;
+      }
+      .muted {
+        background-size: 100% calc(var(--thick) * var(--m));
+      }
+      #sheet {
+        padding: 0 calc(17px * var(--m)) calc(9px * var(--m));
+      }
+      #grip {
+        height: max(26px, calc(34px * var(--m)));
+      }
+      #note {
+        zoom: var(--m);
+        font-size: var(--ns);
+      }
+      #dock {
+        padding-top: calc(10px * var(--m));
+      }
+      footer {
+        margin-top: calc(16px * var(--m));
+        font-size: max(12px, calc(14px * var(--m)));
+      }
+      .brand {
+        font-size: max(14px, calc(16px * var(--m)));
+      }
+      header {
+        padding-block: 1px;
+      }
+      #tools button {
+        min-width: 40px;
+        padding-inline: 5px;
+      }
+      #count {
+        font-size: max(11px, calc(13px * var(--m)));
+        left: 43%;
+      }
+      #tools svg,
+      footer svg {
+        width: max(18px, calc(21px * var(--m)));
+      }
+    }
+    @media (max-width: 370px) {
+      .brand {
+        font-size: 0;
+      }
+      #count {
+        left: 46%;
+      }
+    }
+    @media (max-width: 600px) and (max-height: 530px) {
+      #note {
+        min-height: 32px;
+      }
+      #grip {
+        height: 22px;
+      }
+      footer {
+        margin-top: 7px;
+      }
+    }
+    #home,
+    #foot {
+      padding: 0 6px;
+    }
+    header {
+      justify-content: start;
+    }
+    .grow {
+      flex: 1;
+    }
+    #lastNote {
+      width: 100%;
+      min-height: 125px;
+      border: 1px solid var(--rule);
+      padding: 10px;
+      background: var(--bg);
+      font: 16px E;
+    }
+    #notesText {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    #setstory {
+      max-width: 155px;
+    }
+    @media (max-width: 420px) {
+      #count {
+        left: 45%;
+        font-size: 10px;
+      }
+      #tools button {
+        min-width: 30px;
+        padding: 4px;
+      }
+      #guide {
+        display: none;
+      }
+    }
+  </style>
+  <div id="app">
+    <header>
+      <button
+        id="home"
+        title="کتابخانه"
+        data-icon="M5 4v16M10 4v16M15 4l5 16"
+      ></button
+      ><button id="foot" title="پانویس‌ها">[۱]</button
+      ><button id="count" title="تغییر واحد پیشرفت"></button>
+      <div class="grow"></div>
+      <div class="row" id="tools">
+        <button
+          id="guide"
+          title="راهنما"
+          data-icon="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20M9 9a3 3 0 1 1 5 2l-2 2v1M12 17v.2"
+        ></button>
+        <button
+          id="historyBtn"
+          title="واکنش‌ها و خروجی"
+          data-icon="M5 3h14v12l-6 6H5zM13 21v-6h6M9 8h6M9 12h3"
+        ></button>
+        <button
+          id="settings"
+          title="تنظیمات خواندن"
+          data-icon="M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
+        ></button>
+      </div>
+      <div id="bar"></div>
+    </header>
+    <main id="view">
+      <article id="book"><h1 id="title"></h1></article>
+    </main>
+    <div id="dock">
+      <div id="pile">
+        <div id="sheet">
+          <div
+            id="grip"
+            title="برای ثبت و ادامه، کاغذ را به کنار بکش"
+            data-icon="M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4"
+          ></div>
+          <textarea
+            id="note"
+            rows="1"
+            aria-label="واکنش"
+            placeholder="اینجا بنویس…"
+            spellcheck="false"
+          ></textarea>
+          <div id="reactions" hidden></div>
+        </div>
+      </div>
+      <footer>
+        <button id="prev" data-icon="M9 5l7 7-7 7">قبلی</button
+        ><button
+          id="peek"
+          title="روشن یا خاموش کردن پیش‌نمایش"
+          data-icon="M2 12Q12 -2 22 12Q12 26 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"
+        ></button
+        ><span id="status"></span><button id="jump" hidden></button
+        ><button id="next">
+          <span id="action">ادامه</span
+          ><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7" /></svg>
+        </button>
+      </footer>
+    </div>
+  </div>
+  <aside id="panel" hidden>
+    <div class="row top">
+      <b>تنظیمات خواندن</b><button id="close">بستن ×</button>
+    </div>
+    <h3>رنگ صفحه</h3>
+    <div class="row">
+      <button class="theme" data-theme="light">روشن</button
+      ><button class="theme" data-theme="warm">گرم</button
+      ><button class="theme" data-theme="dark">شب</button>
+    </div>
+    <label
+      >کلمه در قطعه‌های بعد<select id="target">
+        <option value="15">15</option>
+        <option value="25">25</option>
+        <option value="40">40</option>
+        <option value="60">60</option>
+        <option value="90">90</option>
+      </select></label
+    >
+    <div id="controls"></div>
+    <hr />
+    <button class="solid" id="prefs">دریافت تنظیمات</button
+    ><button id="importOpt">بارگذاری تنظیمات</button
+    ><input id="importFile" type="file" accept=".json" hidden />
+    <div class="small" id="notice">
+      تغییرات در همین مرورگر خودکار ذخیره می‌شوند.
+    </div>
+    <button id="reset">پیش‌فرض‌ها</button>
+  </aside>
+  <dialog id="footPanel">
+    <button onclick="this.closest('dialog').close()">بستن ×</button>
+    <div id="notesText"></div>
+  </dialog>
+  <dialog id="modal">
+    <div class="row">
+      <b id="heading"></b
+      ><button onclick="this.closest('dialog').close()">بستن ×</button>
+    </div>
+    <div id="help">
+      بخش‌های محو را هر جا لمس کنی، فقط یک قطعه جلو می‌روی. برای نوشتن، روی کاغذ
+      بزن یا روی لپ‌تاپ شروع به تایپ کن. برای ثبت و ادامه، کاغذ را از لبهٔ بالا
+      به طرفین بکش یا «ادامه» را بزن.<br />Enter برای ادامه، Shift + Enter برای
+      سطر تازه و Ctrl + Enter برای ثبت بدون جلو رفتن است. با نشان چشم، پیش‌نمایش
+      ابتدای بند بعدی را روشن یا خاموش کن. با لمس شمارنده، واحدش عوض می‌شود.
+      <p>
+        در بازخوانی، «تا اینجا خواندی» مرز پیشروی قبلی را نشان می‌دهد. برای دیدن
+        واکنش‌ها روی نشان یادداشت بزن.
+      </p>
+      <div class="small">
+        پیش‌نویس فقط در همین مرورگر می‌ماند. در حالت ابری، واکنش‌های ثبت‌شده
+        همگام می‌شوند. برای نگهداری واکنش‌ها خروجی بگیر.
+      </div>
+    </div>
+    <div id="review">
+      <div id="final" hidden>
+        <h3>پس از خواندن</h3>
+        <textarea id="lastNote" aria-label="پس از خواندن"></textarea
+        ><button onclick="this.closest('dialog').close()">ثبت و بستن</button>
+      </div>
+      <button class="solid" id="export">دریافت خوانش Markdown</button
+      ><button id="again">مرور از ابتدا</button>
+      <div id="logs"></div>
+    </div>
+  </dialog>
+  <script src="/reader.js"></script>
+</html>
