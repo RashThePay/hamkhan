@@ -135,7 +135,22 @@ export async function request(getToken: () => Promise<string>, body: object) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(65000),
   });
-  const data = await response.json().catch(() => null);
+  const raw = await response.text();
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    const tag =
+      response.headers.get("x-vercel-error") ||
+      raw.match(/FUNCTION_[A-Z_]+/)?.[0] ||
+      "HTTP " + response.status;
+    throw Error(
+      "تابع Vercel · " +
+        tag +
+        " · " +
+        (response.headers.get("x-vercel-id") || "/api/doona"),
+    );
+  }
   if (!response.ok || !data)
     throw Error(
       data?.error ||

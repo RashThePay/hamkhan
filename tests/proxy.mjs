@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle } from "../server/score.js";
+import { handle } from "../api/doona.js";
 import handler from "../api/doona.js";
 const env = {
   VITE_OWNER_UID: "user",
@@ -68,11 +68,40 @@ test("Vercel entry rejects invalid token via Firebase Admin", async () => {
   let code = 0;
   await handler(req, {
     setHeader() {},
-    status(n) {
-      code = n;
-      return this;
+    end() {
+      code = this.statusCode;
     },
-    json() {},
   });
   assert.equal(code, 401);
+});
+import { createServer } from "node:http";
+test("real node http server: GET, POST, unsupported methods, no identity leak", async (t) => {
+  const server = createServer(handler);
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  t.after(() => server.close());
+  const url = "http://127.0.0.1:" + server.address().port + "/api/doona";
+  const health = await fetch(url);
+  assert.deepEqual(await health.json(), { ok: true, version: "0.1.2" });
+  const post = await fetch(url, { method: "POST", body: '{"check":true}' });
+  assert.equal(post.status, 401);
+  assert.ok((await post.json()).error);
+  assert.equal((await fetch(url, { method: "PUT" })).status, 405);
+});
+test("body parser failures are contained", async () => {
+  let code = 0;
+  await handler(
+    {
+      method: "POST",
+      get body() {
+        throw Error("bad json");
+      },
+    },
+    {
+      setHeader() {},
+      end() {
+        code = this.statusCode;
+      },
+    },
+  );
+  assert.equal(code, 400);
 });

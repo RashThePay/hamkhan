@@ -38,12 +38,7 @@ test("21 stable geometric layouts", () => {
 });
 test("invalid model output cannot replace text", async () => {
   const a = split("خانه. ما.");
-  const fake = (scores) => async () => ({
-    ok: true,
-    json: async () => ({
-      scores,
-    }),
-  });
+  const fake = (scores) => async () => Response.json({scores});
   const orig = global.fetch;
   try {
     global.fetch = fake([1]);
