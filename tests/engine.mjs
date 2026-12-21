@@ -41,15 +41,27 @@ test("invalid model output cannot replace text", async () => {
   const fake = (scores) => async () => ({
     ok: true,
     json: async () => ({
-      choices: [{ message: { content: JSON.stringify({ scores }) } }],
+      scores,
     }),
   });
   const orig = global.fetch;
   try {
     global.fetch = fake([1]);
-    await assert.rejects(score(a, "test", "test", () => {}));
+    await assert.rejects(
+      score(
+        a,
+        "test",
+        async () => "test",
+        () => {},
+      ),
+    );
     global.fetch = fake([1, 1]);
-    let r = await score(a, "test", "test", () => {});
+    let r = await score(
+      a,
+      "test",
+      async () => "test",
+      () => {},
+    );
     assert.equal(r.units[1].score, 4);
     assert.equal(r.units[0].text, "خانه.");
   } finally {

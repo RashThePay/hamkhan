@@ -1,3 +1,4 @@
+import { request } from "./engine";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -76,6 +77,9 @@ function Cover({ book: b }) {
   );
 }
 function App() {
+  const [legacy, setLegacy] = state(() =>
+    Boolean(localStorage.getItem("doona")),
+  );
   const [user, loginState] = state<any>(auth ? undefined : null),
     [error, fail] = state(""),
     [books, setBooks] = state<any[]>([]),
@@ -93,13 +97,19 @@ function App() {
     [target, amount] = state(40),
     [smart, ai] = state(false),
     [model, engine] = state(localStorage.getItem("model") || "gpt-6-luna"),
-    [key, token] = state(localStorage.getItem("doona") || "");
+    [diagnosis, diagnose] = state("");
+  const getToken = async () => {
+    if (!auth?.currentUser)
+      throw Error("برای پردازش با دونا ورود با Firebase لازم است.");
+    return auth.currentUser.getIdToken();
+  };
+
   const [runsReady, gotRuns] = state(false);
   const [ready, loaded] = state(false);
   const report = (e) =>
     fail(
       e instanceof TypeError && e.message.includes("fetch")
-        ? "درخواست شبکه انجام نشد. اتصال و اجازهٔ دسترسی مستقیم به دونا را بررسی کن."
+        ? "درخواست شبکه انجام نشد. اتصال اینترنت و وضعیت Vercel را بررسی کن."
         : statusText(e),
     );
   effect(() => {
@@ -261,7 +271,7 @@ function App() {
     const a = split(input.body),
       cover = distinct(books.map((b) => b.cover)),
       res = smart
-        ? await score(a, model, key, working)
+        ? await score(a, model, getToken, working)
         : { units: a, design: undefined };
     if (res.design) {
       cover.pal = res.design.palette;
@@ -457,26 +467,44 @@ function App() {
               ))}
             </select>
           </label>
-          <label>
-            کلید شخصی دونا
-            <input
-              type="password"
-              autoComplete="off"
-              value={key}
-              onChange={(e) => token(e.target.value.trim())}
-            />
-          </label>
           <p>
-            کلید در localStorage این دستگاه می‌ماند و برای اسکریپت‌های این دامنه
-            قابل خواندن است. فقط روی دستگاه شخصی ذخیره کن. برای حذف، کادر را
-            خالی کن و ذخیره را بزن.
+            کلید دونا روی سرور Vercel نگهداری می‌شود. با این دکمه ورود و وجود
+            کلید را بدون ارسال متن و هزینه بررسی کن.
           </p>
+          <button
+            disabled={!!busy || !auth}
+            onClick={() =>
+              work(async () => {
+                diagnose("");
+                await request(getToken, { check: true });
+                diagnose(
+                  "حساب تأیید شد و کلید روی سرور تنظیم شده. اعتبار کلید با پردازش واقعی مشخص می‌شود.",
+                );
+              })
+            }
+          >
+            {busy || "بررسی تنظیمات سرور"}
+          </button>
+          <small>{diagnosis}</small>
+          {legacy && (
+            <button
+              onClick={() => {
+                if (
+                  confirm("نسخهٔ قدیمی کلید دونا فقط از همین مرورگر حذف شود؟")
+                ) {
+                  localStorage.removeItem("doona");
+                  setLegacy(false);
+                }
+              }}
+            >
+              حذف کلید قدیمی از این مرورگر
+            </button>
+          )}
           <button
             className="primary"
             onClick={() => {
               localStorage.setItem("model", model);
-              if (key) localStorage.setItem("doona", key);
-              else localStorage.removeItem("doona");
+
               close();
             }}
           >
@@ -552,10 +580,11 @@ function App() {
             <label className="line">
               <input
                 type="checkbox"
+                disabled={!auth}
                 checked={smart}
                 onChange={(e) => ai(e.target.checked)}
               />
-              قطعه‌بندی و پیشنهاد تم با دونا
+              قطعه‌بندی و پیشنهاد تم با دونا{!auth && " (نیازمند ورود)"}
             </label>
             <small>
               {smart
