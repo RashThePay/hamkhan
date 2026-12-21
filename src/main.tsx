@@ -1,3 +1,18 @@
+import { get as loadCache, set as saveCache } from "idb-keyval";
+async function cacheFor(units, model, owner) {
+  const bytes = new TextEncoder().encode(JSON.stringify([owner, model, units]));
+  const sum = await crypto.subtle.digest("SHA-256", bytes);
+  const prefix =
+    "hk.score.v1." +
+    Array.from(new Uint8Array(sum), (v) =>
+      v.toString(16).padStart(2, "0"),
+    ).join("") +
+    ".";
+  return {
+    load: (i: string) => loadCache(prefix + i),
+    save: (i: string, v) => saveCache(prefix + i, v),
+  };
+}
 import { request } from "./engine";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -77,6 +92,7 @@ function Cover({ book: b }) {
   );
 }
 function App() {
+  const [stopped, stop] = state("");
   const [legacy, setLegacy] = state(() =>
     Boolean(localStorage.getItem("doona")),
   );
@@ -98,6 +114,9 @@ function App() {
     [smart, ai] = state(false),
     [model, engine] = state(localStorage.getItem("model") || "gpt-6-luna"),
     [diagnosis, diagnose] = state("");
+  effect(() => {
+    stop("");
+  }, [raw, model, smart]);
   const getToken = async () => {
     if (!auth?.currentUser)
       throw Error("برای پردازش با دونا ورود با Firebase لازم است.");
@@ -170,7 +189,7 @@ function App() {
     try {
       await fn();
     } catch (e) {
-      report(e);
+      if (!(e as any)?.resume) report(e);
     } finally {
       working("");
     }
@@ -265,13 +284,23 @@ function App() {
     }
     mount();
   }
-  async function add() {
+  async function add(localRest = false) {
     const input = prepare(raw, false);
     if (!input.body || !title.trim()) throw Error("عنوان و متن را وارد کن.");
     const a = split(input.body),
       cover = distinct(books.map((b) => b.cover)),
       res = smart
-        ? await score(a, model, getToken, working)
+        ? await score(
+            a,
+            model,
+            getToken,
+            working,
+            await cacheFor(a, model, user.uid),
+            localRest,
+          ).catch((e) => {
+            stop(e.message);
+            throw e;
+          })
         : { units: a, design: undefined };
     if (res.design) {
       cover.pal = res.design.palette;
@@ -461,7 +490,13 @@ function App() {
           </p>
           <label>
             مدل دونا
-            <select value={model} onChange={(e) => engine(e.target.value)}>
+            <select
+              value={model}
+              onChange={(e) => {
+                engine(e.target.value);
+                diagnose("");
+              }}
+            >
               {["gpt-6-luna", "claude-haiku-5-5", "gpt-oss-120b"].map((m) => (
                 <option key={m}>{m}</option>
               ))}
@@ -484,6 +519,30 @@ function App() {
             }
           >
             {busy || "بررسی تنظیمات سرور"}
+          </button>
+          <button
+            disabled={!auth || !!busy}
+            onClick={() =>
+              work(async () => {
+                diagnose("");
+                try {
+                  await request(getToken, {
+                    model,
+                    first: true,
+                    parts: [
+                      { text: "باران بند آمد.", p: true },
+                      { text: "در را باز کردم.", p: true },
+                      { text: "صبح بود.", p: false },
+                    ],
+                  });
+                  diagnose(model + " · سه امتیاز معتبر دریافت شد.");
+                } catch (e) {
+                  diagnose(model + " · " + (e as Error).message);
+                }
+              })
+            }
+          >
+            آزمون واقعی مدل با ۳ جمله (هزینه‌دار)
           </button>
           <small>{diagnosis}</small>
           {legacy && (
@@ -590,11 +649,23 @@ function App() {
               {smart
                 ? "متن اصلی برای پردازش به " +
                   model +
-                  " فرستاده می‌شود. در صورت خطای شبکه این گزینه را خاموش کن."
+                  " فرستاده می‌شود. امتیازهای تأییدشده در همین مرورگر ذخیره می‌شوند."
                 : "قطعه‌بندی محلی با حفظ پاراگراف‌ها، بدون ارسال به مدل"}
             </small>
+            {stopped && !busy && (
+              <div role="alert">
+                <p dir="auto">{stopped}</p>
+                <small>
+                  ادامه با همین متن و مدل، فقط بخش‌های باقی‌مانده را می‌فرستد.
+                  در صورت خطای قالب، درخواست بعدی کوچک‌تر می‌شود.
+                </small>
+                <button type="button" onClick={() => work(() => add(true))}>
+                  تکمیل باقی‌مانده به‌صورت محلی
+                </button>
+              </div>
+            )}
             <button className="primary" onClick={() => work(add)}>
-              {busy || "افزودن و خواندن"}
+              {busy || (stopped ? "ادامه با دونا" : "افزودن و خواندن")}
             </button>
           </fieldset>
         </Panel>

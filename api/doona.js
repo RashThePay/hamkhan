@@ -1,5 +1,5 @@
 import { jwtVerify, importX509 } from "jose";
-const version = "0.1.3";
+const version = "0.1.4";
 const endpoint =
   "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 let certs,
@@ -108,7 +108,9 @@ export default async function handler(req, res) {
       console.error(
         "HK_RESPONSE",
         status,
-        payload.code || "UPSTREAM_OR_CONFIG",
+        payload.code || "CONFIG",
+        payload.model || "-",
+        payload.count || 0,
       );
     return reply(status, payload);
   } catch (err) {
@@ -176,7 +178,7 @@ export async function handle(req, env, verify, send) {
   const slice = fragments,
     i = first ? 0 : 1;
   const instruction =
-    'Return JSON only: {"scores":[...]' +
+    'No commentary, markdown or reasoning. Return ONE valid JSON object. Replace ... with exactly one integer per input, comma separated, no ellipses: {"scores":[...]' +
     (i ? "" : ',"palette":0,"layout":0,"font":"S"') +
     "}. Rate the boundary AFTER EACH of the " +
     slice.length +
@@ -185,6 +187,10 @@ export async function handle(req, env, verify, send) {
       ? ""
       : " Also select an abstract cover. Palette 0 sand,1 teal,2 rose,3 indigo,4 olive,5 red,6 lilac,7 forest,8 yellow,9 aubergine,10 mint,11 ivory,12 umber,13 pink,14 ocean. Layout 0 orbit 1 intersection 2 sequence 3 layers 4 radial 5 balance. Font S Sahel or V Vazirmatn.");
 
+  const problem = (code, error, status = 502) => [
+    status,
+    { code, error, model, count: slice.length },
+  ];
   let upstream;
   try {
     upstream = await send("https://platform.doona.ai/v1/chat/completions", {
@@ -196,6 +202,7 @@ export async function handle(req, env, verify, send) {
       },
       body: JSON.stringify({
         model,
+        stream: false,
         messages: [
           { role: "system", content: instruction },
           { role: "user", content: JSON.stringify(fragments) },
@@ -206,29 +213,59 @@ export async function handle(req, env, verify, send) {
     if (!upstream.ok) {
       const hint =
         {
-          401: "کلید دونا معتبر نیست.",
-          403: "دونا دسترسی را رد کرد.",
+          400: "دونا تنظیمات این درخواست را نپذیرفت.",
+          401: "کلید دونا را بررسی کن.",
           402: "اعتبار دونا را بررسی کن.",
-          429: "محدودیت درخواست دونا. کمی بعد تلاش کن.",
-          404: "مسیر یا مدل در دونا پیدا نشد.",
-        }[upstream.status] || "مدل و وضعیت سرویس دونا را بررسی کن.";
-      return fail(502, "دونا (" + upstream.status + ") · " + hint);
+          403: "دسترسی به این مدل رد شد.",
+          404: "مسیر یا مدل پیدا نشد.",
+          422: "پارامترهای درخواست پذیرفته نشد.",
+          429: "محدودیت درخواست یا سهمیه؛ کمی بعد دوباره امتحان کن.",
+        }[upstream.status] || "سرویس بالادستی پاسخ موفق نداد.";
+      return problem("DOONA_HTTP_" + upstream.status, hint);
     }
-    const value = (await upstream.json())?.choices?.[0]?.message?.content;
-    if (typeof value !== "string")
-      return fail(502, "پاسخ دونا متن قابل پردازش ندارد.");
-    const obj = JSON.parse(
-      value.slice(value.indexOf("{"), value.lastIndexOf("}") + 1),
-    );
+    let data;
+    try {
+      data = await upstream.json();
+    } catch (e) {
+      if (e.name === "TimeoutError") throw e;
+      return problem("DOONA_JSON", "پاسخ درگاه دونا JSON معتبر نبود.");
+    }
+    if (data?.error)
+      return problem("DOONA_ERROR", "دونا در پاسخ موفق، خطای سرویس برگرداند.");
+    const choice = data?.choices?.[0],
+      message = choice?.message;
     if (
-      !Array.isArray(obj.scores) ||
-      obj.scores.length !== slice.length ||
-      !obj.scores.every((s) => Number.isInteger(s) && s >= 0 && s <= 4)
+      choice?.finish_reason === "length" ||
+      data?.stop_reason === "max_tokens"
     )
-      return fail(
-        502,
-        "تعداد یا مقدار امتیازهای مدل درست نبود. مدل دیگری را امتحان کن.",
-      );
+      return problem("MODEL_LENGTH", "پاسخ پیش از تکمیل قطع شد.");
+    if (message?.refusal || choice?.finish_reason === "content_filter")
+      return problem("MODEL_REFUSAL", "مدل این بخش را پردازش نکرد.");
+    const content =
+      message?.parsed ??
+      message?.content ??
+      choice?.text ??
+      data?.output_text ??
+      data?.content ??
+      data?.output?.flatMap?.((item) => item?.content || []);
+    if (content == null)
+      return problem("DOONA_SCHEMA", "پاسخ دونا بخش متن مدل را نداشت.");
+    const obj = decode(content, slice.length);
+    if (obj.code) {
+      const hint = {
+        MODEL_EMPTY: "مدل متن خالی برگرداند.",
+        MODEL_JSON: "خروجی مدل JSON کامل نبود.",
+        MODEL_SCHEMA: "فهرست امتیازها پیدا نشد.",
+        MODEL_RANGE: "یکی از امتیازها معتبر نبود.",
+        MODEL_COUNT:
+          "تعداد امتیازها " +
+          obj.actual +
+          " بود؛ انتظار " +
+          slice.length +
+          " امتیاز داشتیم.",
+      }[obj.code];
+      return problem(obj.code, hint);
+    }
     const result = { scores: obj.scores };
     if (first && Number.isInteger(obj.palette) && Number.isInteger(obj.layout))
       Object.assign(result, {
@@ -238,12 +275,61 @@ export async function handle(req, env, verify, send) {
       });
     return [200, result];
   } catch (e) {
-    if (e.name === "TimeoutError") return fail(504, "زمان پاسخ دونا تمام شد.");
-    return fail(
-      502,
-      upstream
-        ? "قالب پاسخ مدل قابل خواندن نبود."
-        : "اتصال سرور Vercel به دونا برقرار نشد.",
-    );
+    if (e.name === "TimeoutError")
+      return problem("DOONA_TIMEOUT", "زمان پاسخ دونا تمام شد.", 504);
+    return problem("DOONA_CONNECTION", "ارتباط سرور با دونا قطع شد.");
   }
+}
+// Parse complete JSON containers only. Never pad, reorder or truncate scores.
+function decode(value, expected) {
+  if (
+    Array.isArray(value) &&
+    value.some((p) => p?.type === "text" || p?.type === "output_text")
+  ) {
+    value = value
+      .filter((p) => p?.type === "text" || p?.type === "output_text")
+      .map((p) => p.text)
+      .join("");
+  }
+  if (typeof value === "string") {
+    const text = value.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+    if (!text) return { code: "MODEL_EMPTY" };
+    const blocks = text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi);
+    const candidates = [text, ...Array.from(blocks, (m) => m[1].trim())];
+    let begin = text.search(/[\[{]/),
+      end = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
+    if (begin >= 0 && end >= begin) candidates.push(text.slice(begin, end + 1));
+    let parsed;
+    for (const raw of candidates) {
+      try {
+        const normalized = raw
+          .replace(/[۰-۹٠-٩]/g, (d) => String(d.charCodeAt(0) % 16))
+          .replace(/،/g, ",")
+          .replace(/,\s*([}\]])/g, "$1");
+        parsed = JSON.parse(normalized);
+        if (typeof parsed === "string" && /^[\[{]/.test(parsed))
+          parsed = JSON.parse(parsed);
+        break;
+      } catch {}
+    }
+    if (parsed === undefined) return { code: "MODEL_JSON" };
+    value = parsed;
+  }
+  let scores = Array.isArray(value) ? value : value?.scores;
+  if (typeof scores === "string" && /^[0-4]+$/.test(scores))
+    scores = Array.from(scores);
+  if (!Array.isArray(scores)) return { code: "MODEL_SCHEMA" };
+  if (scores.length !== expected)
+    return { code: "MODEL_COUNT", actual: scores.length };
+  scores = scores.map((n) =>
+    typeof n === "string" && /^[0-4]$/.test(n) ? Number(n) : n,
+  );
+  if (!scores.every((n) => Number.isInteger(n) && n >= 0 && n <= 4))
+    return { code: "MODEL_RANGE" };
+  return {
+    scores,
+    palette: value.palette,
+    layout: value.layout,
+    font: value.font,
+  };
 }

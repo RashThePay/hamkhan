@@ -74,56 +74,106 @@ export function prepare(raw: string, wrap: boolean) {
   if (wrap) body = body.replace(/([^\n])\n(?=[^\n])/g, "$1 ");
   return { body: body.trim(), foot: ix < 0 ? "" : text.slice(ix).trim() };
 }
+type Answer = {
+  scores: number[];
+  palette?: number;
+  layout?: number;
+  font?: string;
+};
+type Saved = { answer?: Answer; limit?: number };
+type Cache = {
+  load: (id: string) => Promise<Saved | undefined>;
+  save: (id: string, value: Saved) => Promise<void>;
+};
 export async function score(
   a: Unit[],
   model: string,
   getToken: () => Promise<string>,
   progress: (x: string) => void,
+  cache?: Cache,
+  remainingLocal = false,
 ) {
   let design: { palette: number; layout: number; font: string } | undefined;
   const copy = a.map((u) => ({ ...u }));
-  for (let i = 0; i < a.length; i += 100) {
-    const slice = a.slice(i, i + 100);
-    progress(
-      "بررسی مرزها با دونا · " +
-        (i / 100 + 1) +
-        " / " +
-        Math.ceil(a.length / 100),
-    );
-    const x = await request(getToken, {
-      model,
-      first: i === 0,
-      parts: slice.map(({ text, p }) => ({ text, p })),
-    });
-    if (
-      !Array.isArray(x.scores) ||
-      x.scores.length !== slice.length ||
-      !x.scores.every((v) => [0, 1, 2, 3, 4].includes(v))
-    )
-      throw Error(
-        "تعداد یا مقدار امتیازها معتبر نبود. دوباره امتحان کن یا روش محلی را انتخاب کن.",
+  let offset = 0;
+  while (offset < a.length) {
+    const id = String(offset);
+    const saved = await cache?.load(id);
+    let x = saved?.answer;
+    if (!x && remainingLocal) break;
+    let size = Math.min(saved?.limit || 48, a.length - offset);
+    if (x) size = x.scores.length;
+    const valid = (y: any) =>
+      size > 0 &&
+      size <= 48 &&
+      size + offset <= a.length &&
+      Array.isArray(y?.scores) &&
+      y.scores.length === size &&
+      y.scores.every((v) => [0, 1, 2, 3, 4].includes(v));
+    try {
+      if (!x) {
+        progress(
+          "دونا · ریزقطعه‌های " +
+            (offset + 1) +
+            " تا " +
+            (offset + size) +
+            " از " +
+            a.length,
+        );
+        x = await request(getToken, {
+          model,
+          first: offset === 0,
+          parts: a
+            .slice(offset, offset + size)
+            .map(({ text, p }) => ({ text, p })),
+        });
+      }
+      if (!x || !valid(x))
+        throw Object.assign(Error("امتیازها معتبر نیستند."), {
+          code: "MODEL_SCHEMA",
+        });
+      if (!saved?.answer) await cache?.save(id, { answer: x });
+    } catch (e) {
+      const err = e as Error & { code?: string };
+      if (
+        /^MODEL_(LENGTH|COUNT|RANGE|JSON|SCHEMA|EMPTY)$/.test(err.code || "") &&
+        size > 4
+      )
+        await cache?.save(id, { limit: Math.ceil(size / 2) });
+      throw Object.assign(
+        Error(
+          model +
+            " · " +
+            offset +
+            " از " +
+            a.length +
+            " ریزقطعه تأیید شد. " +
+            err.message,
+        ),
+        { resume: true },
       );
+    }
     x.scores.forEach((v, j) => {
-      if (copy[i + j].score !== 4) copy[i + j].score = Math.min(v, 3);
+      if (copy[offset + j].score !== 4) copy[offset + j].score = Math.min(v, 3);
     });
     if (
-      !i &&
+      !offset &&
       Number.isInteger(x.palette) &&
-      x.palette >= 0 &&
-      x.palette < 15 &&
+      x.palette! >= 0 &&
+      x.palette! < 15 &&
       Number.isInteger(x.layout) &&
-      x.layout >= 0 &&
-      x.layout < 6
+      x.layout! >= 0 &&
+      x.layout! < 6
     )
       design = {
-        palette: x.palette,
-        layout: x.layout,
+        palette: x.palette!,
+        layout: x.layout!,
         font: x.font === "V" ? "V" : "S",
       };
+    offset += size;
   }
   return { units: copy, design };
 }
-
 export async function request(getToken: () => Promise<string>, body: object) {
   const token = await getToken();
   const response = await fetch("/api/doona", {
@@ -151,6 +201,10 @@ export async function request(getToken: () => Promise<string>, body: object) {
         (response.headers.get("x-vercel-id") || "/api/doona"),
     );
   }
+  if (!response.ok && data?.code)
+    throw Object.assign(Error(data.error + " · " + data.code), {
+      code: data.code,
+    });
   if (!response.ok || !data)
     throw Error(
       data?.error ||

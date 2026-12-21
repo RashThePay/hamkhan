@@ -81,7 +81,7 @@ test("real node http server: GET, POST, unsupported methods, no identity leak", 
   t.after(() => server.close());
   const url = "http://127.0.0.1:" + server.address().port + "/api/doona";
   const health = await fetch(url);
-  assert.deepEqual(await health.json(), { ok: true, version: "0.1.3" });
+  assert.deepEqual(await health.json(), { ok: true, version: "0.1.4" });
   const post = await fetch(url, { method: "POST", body: '{"check":true}' });
   assert.equal(post.status, 401);
   assert.ok((await post.json()).error);
@@ -149,4 +149,39 @@ test("Firebase format verification including owner, provider, issuer and time ch
     { firebase: { sign_in_provider: "password" } },
   ])
     assert.equal((await check(change))[0], 403);
+});
+test("model reply variants and exact error diagnostics", async () => {
+  for (const model of ["gpt-6-luna", "gpt-oss-120b", "claude-haiku-5-5"]) {
+    const input = { ...req, body: { ...req.body, model } };
+    for (const [content, code] of [
+      ["[2]", undefined],
+      ['{"scores":[۲,]}', undefined],
+      ['```json\n{"scores":[2]}\n```', undefined],
+      [[{ type: "text", text: '{"scores":[2]}' }], undefined],
+      ['<think>thinking</think>{"scores":[2]}', undefined],
+      ['{"scores":[2,3]}', "MODEL_COUNT"],
+      ["", "MODEL_EMPTY"],
+      ["[9]", "MODEL_RANGE"],
+      ['{"scores":[', "MODEL_JSON"],
+    ]) {
+      const [status, result] = await handle(input, env, good, async () =>
+        Response.json({ choices: [{ message: { content } }] }),
+      );
+      assert.equal(status, code ? 502 : 200);
+      assert.equal(result.code, code);
+      if (!code) assert.deepEqual(result.scores, [2]);
+    }
+    for (const [res, code] of [
+      [new Response("html"), "DOONA_JSON"],
+      [new Response("", { status: 429 }), "DOONA_HTTP_429"],
+      [
+        Response.json({ choices: [{ finish_reason: "length" }] }),
+        "MODEL_LENGTH",
+      ],
+    ]) {
+      const [, out] = await handle(input, env, good, async () => res);
+      assert.equal(out.code, code);
+      assert.equal(out.model, model);
+    }
+  }
 });
