@@ -5,9 +5,13 @@ export function clean(s = "") {
     .replace(/\s+/g, " ")
     .trim();
 }
-export async function extract(file: File, progress): Promise<any> {
+export async function extract(
+  file: File,
+  progress,
+  options = {},
+): Promise<any> {
   if (/\.pdf$/i.test(file.name))
-    return (await import("./pdf.js")).pdf(file, progress);
+    return (await import("./pdf.js")).pdf(file, progress, options);
 
   if (file.size > 32e6) throw Error("حداکثر اندازهٔ فایل ۳۲ مگابایت است.");
   if (/\.docx$/i.test(file.name)) {

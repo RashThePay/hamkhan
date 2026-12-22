@@ -403,3 +403,28 @@ input[type="checkbox"] {
   font-size: 14px;
   color: var(--muted);
 }
+.ocrMode {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+}
+.ocrMode select {
+  width: auto;
+  min-width: 8em;
+}
+.ocrProgress {
+  background: var(--wash);
+  padding: 14px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.ocrProgress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+  margin: 10px 0;
+}
+.ocrProgress .line {
+  justify-content: space-between;
+}

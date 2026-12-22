@@ -120,6 +120,11 @@ function App() {
     [busy, working] = state(""),
     [pick, choose] = state<any>(null),
     [runs, history] = state<any[]>([]);
+  const [mode, setMode] = state(localStorage.getItem("ocrMode") || "auto");
+  const [meter, setMeter] = state<any>(null),
+    [paused, setPaused] = state("");
+  const stop = React.useRef(false);
+  const [stopping, setStopping] = state(false);
   const [title, name] = state(""),
     [author, by] = state(""),
     [raw, text] = state(""),
@@ -727,6 +732,22 @@ function App() {
       {panel === "add" && (
         <Panel title={editing ? "ویرایش کتاب" : "افزودن داستان"} close={close}>
           <fieldset disabled={!!busy}>
+            {!editing && (
+              <label className="ocrMode">
+                پردازش PDF
+                <select
+                  value={mode}
+                  onChange={(e) => {
+                    setMode(e.target.value);
+                    localStorage.setItem("ocrMode", e.target.value);
+                  }}
+                >
+                  <option value="auto">خودکار</option>
+                  <option value="eco">اقتصادی</option>
+                  <option value="fast">سریع</option>
+                </select>
+              </label>
+            )}
             {editing ? (
               <p className="versionHint">
                 با تغییر متن یا فصل‌بندی، خوانش تازه از نسخهٔ اصلاح‌شده شروع
@@ -744,7 +765,21 @@ function App() {
                     e.target.value = "";
                     if (f)
                       work(async () => {
-                        const result = await extract(f, working);
+                        stop.current = false;
+                        setStopping(false);
+                        setPaused("");
+                        const result = await extract(
+                          f,
+                          (msg, info) => {
+                            working(msg);
+                            setMeter(info);
+                          },
+                          { mode, stop },
+                        ).finally(() => setMeter(null));
+                        if (result?.paused) {
+                          setPaused(result.message);
+                          return;
+                        }
                         if (!result) return;
                         const input = prepare(result.body, false);
                         const fallback = clean(f.name.replace(/\.[^.]+$/, ""));
@@ -766,7 +801,39 @@ function App() {
                 />
               </label>
             )}
-            {busy && <p role="status">{busy}</p>}
+          </fieldset>
+          {meter ? (
+            <div className="ocrProgress">
+              <div>{busy}</div>
+              <progress max="1" value={meter.ratio} />
+              <div className="line">
+                <strong>
+                  {fa(Math.floor(meter.ratio * 100))}٪ · {meter.eta}
+                </strong>
+                <button
+                  disabled={stopping}
+                  onClick={() => {
+                    stop.current = true;
+                    setStopping(true);
+                  }}
+                >
+                  {stopping
+                    ? "توقف در پایان صفحه…"
+                    : meter.canSave
+                      ? "ذخیره و توقف"
+                      : "توقف"}
+                </button>
+              </div>
+              {!meter.canSave && (
+                <small>ذخیرهٔ موقت در این مرورگر ممکن نیست.</small>
+              )}
+            </div>
+          ) : busy ? (
+            <p role="status">{busy}</p>
+          ) : !editing && paused ? (
+            <p role="status">{paused}</p>
+          ) : null}
+          <fieldset disabled={!!busy}>
             <div className="line">
               <input
                 placeholder="عنوان داستان"
@@ -965,7 +1032,8 @@ function App() {
               disabled={!!proposal}
               onClick={() => work(add)}
             >
-              {busy || (editing ? "ذخیرهٔ تغییرات" : "افزودن و خواندن")}
+              {(meter ? "در حال پردازش…" : busy) ||
+                (editing ? "ذخیرهٔ تغییرات" : "افزودن و خواندن")}
             </button>
           </fieldset>
         </Panel>
