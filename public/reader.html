@@ -618,8 +618,13 @@
         title="کتابخانه"
         data-icon="M5 4v16M10 4v16M15 4l5 16"
       ></button
-      ><button id="foot" title="پانویس‌ها">[۱]</button
-      ><button id="toc" title="فهرست فصل‌ها" hidden data-icon="M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10"><span id="chapterLabel" dir="auto"></span></button><button id="count" title="تغییر واحد پیشرفت"></button>
+      ><span id="bookLabel" dir="auto">
+        <div id="title-info"></div>
+        <div id="author-info"></div>
+      </span>
+      <button id="toc" title="فهرست فصل‌ها" hidden data-icon="M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10"><span id="chapterLabel" dir="auto"></span></button>
+      <button id="foot" title="پانویس‌ها">[۱]</button
+      ><button id="count" title="تغییر واحد پیشرفت"></button>
       <div class="grow"></div>
       <div class="row" id="tools">
         <button id="recall" title="کجا بودیم؟" data-icon="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l3 2"></button>
@@ -739,7 +744,7 @@
         ><button onclick="this.closest('dialog').close()">ثبت و بستن</button>
       </div>
       <button class="solid" id="export">دریافت خوانش Markdown</button
-      ><button id="again">مرور از ابتدا</button>
+      ><button class="solid" id="again">مرور از ابتدا</button>
       <div id="logs"></div>
     </div>
   </dialog>

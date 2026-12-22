@@ -47,6 +47,9 @@ try {
 Object.assign(s, host.state);
 opt.story = localStorage.getItem("font." + host.book) || host.font || opt.story;
 $("title").textContent = story;
+$("title-info").textContent = story;
+$("author-info").textContent = host.author;
+document.title = story + " · هم‌خوان";
 $("home").onclick = () => host.exit();
 $("title").dir = "auto";
 $("notesText").style.unicodeBidi = "plaintext";
