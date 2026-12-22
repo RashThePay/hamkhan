@@ -97,54 +97,121 @@ let spans = [],
   last = [],
   words = [],
   total = 0;
-parts.forEach((s, i) => {
-  for (const d of host.dividers?.[i] || []) {
-    const div = document.createElement("div");
-    div.textContent = d;
-    div.style.cssText = "text-align:center;margin:1.4em auto";
-    $("book").append(div);
-  }
-  s.split("\n").forEach((line, j) => {
-    let p;
-    if (j === 0 && host.continued[i]) {
-      p = $("book").lastChild;
-      p.append(" ");
-    } else {
-      p = document.createElement("p");
-      p.dir = host.direction || "auto";
-      p.style.textAlign = "start";
-      if (host.headings?.includes(i))
-        p.style.cssText =
-          "text-align:center;margin:2em auto 1em;font-size:1.15em;font-weight:600";
-      $("book").append(p);
-    }
-    host.lines[i][j].forEach((chunk, k) => {
-      const el = document.createElement("span");
-      el.textContent = chunk.trim();
-      el.dataset.i = i;
-      if (k) p.append(" ");
-      p.append(el);
-      spans.push(el);
-      first[i] ??= el;
-      last[i] = el;
-      total += el.textContent.split(/\s+/).length;
-    });
+const chapters = host.chapters,
+  chapterAt = (i) => chapters.findIndex((c) => c.start <= i && i < c.end);
+let current = chapterAt(s.i);
+let section = chapters[current];
+if (!s.reached) {
+  s.reached = {};
+  chapters.forEach((c, j) => {
+    if (c.start <= s.max) s.reached[j] = Math.min(s.max, c.end - 1);
   });
-  words.push(total);
-});
-for (const d of host.dividers?.[parts.length] || []) {
-  const div = document.createElement("div");
-  div.textContent = d;
-  div.style.textAlign = "center";
-  $("book").append(div);
 }
+const horizon = () => s.reached[current] ?? section.start;
+const title = $("title");
+$("toc").hidden = chapters.length < 2 && !host.headings.length;
+function renderChapter() {
+  stopScrollOnChange();
+  spans = [];
+  first = [];
+  last = [];
+  words = [];
+  total = 0;
+  $("book").replaceChildren();
+  if (current === 0) $("book").append(title);
+  $("chapterLabel").textContent = section.title;
+  $("toc").title =
+    "فهرست فصل‌ها · " + fa(current + 1) + " از " + fa(chapters.length);
+  for (let i = section.start; i < section.end; i++) {
+    const s = parts[i];
+    for (const d of host.dividers?.[i] || []) {
+      const div = document.createElement("div");
+      div.textContent = d;
+      div.style.cssText = "text-align:center;margin:1.4em auto";
+      $("book").append(div);
+    }
+    s.split("\n").forEach((line, j) => {
+      let p;
+      if (j === 0 && host.continued[i]) {
+        p = $("book").lastChild;
+        p.append(" ");
+      } else {
+        p = document.createElement("p");
+        p.dir = host.direction || "auto";
+        p.style.textAlign = "start";
+        if (host.headings.includes(i)) {
+          p.className = "chapter-heading";
+          p.style.textAlign = "center";
+        }
+        $("book").append(p);
+      }
+      host.lines[i][j].forEach((chunk, k) => {
+        const el = document.createElement("span");
+        el.textContent = chunk.trim();
+        el.dataset.i = i;
+        if (k) p.append(" ");
+        p.append(el);
+        spans.push(el);
+        first[i] ??= el;
+        last[i] = el;
+        total += el.textContent.split(/\s+/).length;
+      });
+    });
+    words[i] = total;
+  }
+  if (section.end === N)
+    for (const d of host.dividers?.[parts.length] || []) {
+      const div = document.createElement("div");
+      div.textContent = d;
+      div.style.textAlign = "center";
+      $("book").append(div);
+    }
+}
+function stopScrollOnChange() {
+  v.scrollTop = 0;
+}
+renderChapter();
+$("tocClose").onclick = () => $("contents").close();
+$("toc").onclick = () => {
+  const box = $("chapterList");
+  box.replaceChildren();
+  $("tocHeading").textContent = "فهرست · " + fa(chapters.length) + " بخش";
+  chapters.forEach((ch, j) => {
+    const b = document.createElement("button"),
+      label = document.createElement("bdi"),
+      num = document.createElement("small"),
+      tag = document.createElement("small");
+    num.textContent = fa(j + 1);
+    label.textContent = ch.title;
+    if (j === current) b.setAttribute("aria-current", "location");
+    const seen = s.reached[j];
+    tag.textContent =
+      j === current
+        ? "اینجا هستی"
+        : seen === undefined
+          ? ""
+          : seen >= ch.end - 1
+            ? "تا پایان"
+            : "تا قطعهٔ " + fa(seen - ch.start + 1);
+    b.append(num, label, tag);
+    b.onclick = () => {
+      $("contents").close();
+      go(ch.start);
+    };
+    box.append(b);
+  });
+  $("contents").showModal();
+  const active = box.children[current];
+  active.focus({ preventScroll: true });
+  active.scrollIntoView({ block: "center" });
+};
 const units = ["قطعه", "کلمه", "صفحه", "درصد", "مخفی"];
 function info() {
   let n = words[s.i],
     u = opt.unit,
     idx = units.indexOf(u),
-    a = [s.i + 1, n, Math.ceil(n / 250)],
-    b = [N, total, Math.ceil(total / 250)];
+    a = [s.i - section.start + 1, n, Math.ceil(n / 250)],
+    b = [section.end - section.start, total, Math.ceil(total / 250)];
   $("count").textContent =
     idx < 3
       ? u + " " + fa(a[idx]) + " از " + fa(b[idx])
@@ -153,13 +220,19 @@ function info() {
         : "";
   $("bar").style.width = idx === 4 ? "0" : (n * 100) / total + "%";
   $("prev").disabled = !s.i;
-  $("jump").hidden = s.i >= s.max;
-  $("jump").textContent = "برگشت به " + fa(s.max + 1);
+  $("jump").hidden = s.i >= horizon();
+  $("jump").textContent = "برگشت به " + fa(horizon() - section.start + 1);
   $("action").textContent =
-    s.i === N - 1 ? "پایان" : s.i < s.max ? "مرور" : "ادامه";
+    s.i === N - 1
+      ? "پایان"
+      : s.i === section.end - 1
+        ? "فصل بعد"
+        : s.i < horizon()
+          ? "مرور"
+          : "ادامه";
   $("status").textContent = err
     ? "ذخیره نشد"
-    : s.i < s.max
+    : s.i < horizon()
       ? ""
       : s.review
         ? "تا اینجا خواندی"
@@ -209,16 +282,18 @@ function align(force = false) {
     return;
   }
   slideTo(
-    s.i === 0 && b + v.scrollTop <= H - edge ? 0 : v.scrollTop + a - start,
+    s.i === section.start && b + v.scrollTop <= H - edge
+      ? 0
+      : v.scrollTop + a - start,
   );
 }
 function draw(force = false) {
   spans.forEach((e) => {
     let i = +e.dataset.i;
-    e.className = i === s.i ? "" : i < s.i || i <= s.max ? "old" : "muted";
+    e.className = i === s.i ? "" : i < s.i || i <= horizon() ? "old" : "muted";
     if (
       i === s.i + 1 &&
-      i > s.max &&
+      i > horizon() &&
       e.parentNode !== last[s.i].parentNode &&
       e === first[i] &&
       opt.preview
@@ -243,7 +318,7 @@ function draw(force = false) {
       e.textContent = e._text;
       delete e._text;
     }
-    e.setAttribute("aria-hidden", i > s.max);
+    e.setAttribute("aria-hidden", i > horizon());
   });
   info();
   requestAnimationFrame(() => align(force));
@@ -267,7 +342,15 @@ function loadNote() {
 }
 function go(i) {
   stopMotion();
-  s.review = i < s.max || (s.review && i === s.max);
+  const changed = i < section.start || i >= section.end;
+  if (changed) {
+    current = chapterAt(i);
+    section = chapters[current];
+    renderChapter();
+  }
+  s.review = i < horizon() || (!changed && s.review && i === horizon());
+  if (s.reached[current] === undefined || i > horizon())
+    s.reached = { ...s.reached, [current]: i };
   s.i = i;
   s.max = Math.max(i, s.max);
   loadNote();
@@ -280,7 +363,7 @@ function advance(stay = false, dir = -1) {
     const item = {
       id: crypto.randomUUID(),
       at: s.i,
-      through: s.max,
+      through: horizon(),
       text: t,
       time: Date.now(),
     };
@@ -339,8 +422,13 @@ function advance(stay = false, dir = -1) {
     info();
   }
 }
-$("prev").onclick = () => go(Math.max(s.i - 1, 0));
-$("jump").onclick = () => go(s.max);
+$("prev").onclick = () =>
+  go(
+    s.i === section.start && current > 0
+      ? (s.reached[current - 1] ?? chapters[current - 1].start)
+      : Math.max(s.i - 1, 0),
+  );
+$("jump").onclick = () => go(horizon());
 $("next").onclick = () => advance();
 $("book").onclick = (e) => {
   let el = e.target.closest("[data-i]");
@@ -383,7 +471,7 @@ document.addEventListener("pointerdown", (e) => {
     e.preventDefault();
 });
 document.addEventListener("keydown", (e) => {
-  if ($("modal").open || e.isComposing) return;
+  if (document.querySelector("dialog[open]") || e.isComposing) return;
   if (!$("panel").hidden) {
     if (e.key === "Escape") toggle();
     return;
@@ -523,14 +611,22 @@ function apply() {
   $("peek").setAttribute("aria-pressed", !!opt.preview);
   css.setProperty("--m", opt.phone / 100);
   root.dataset.t = opt.t;
+  const [base, accent, ink, detail] = host.palette;
+  const dark = opt.t === "dark",
+    backdrop = dark ? "#1a1d21" : opt.t === "warm" ? "#faf3e6" : "#fbfcfd";
+  const mix = (a, n, b) => "color-mix(in srgb," + a + " " + n + "%," + b + ")";
+  const hue = mix(base, 72, detail);
+  css.setProperty("--bg", mix(backdrop, dark ? 86 : 84, hue));
   css.setProperty(
-    "--bg",
-    opt.t === "warm"
-      ? "color-mix(in srgb, #f4efe5 89%, " + host.tint + ")"
-      : opt.t === "dark"
-        ? "color-mix(in srgb,#242627 92%, " + host.tint + ")"
-        : "#f6f7f6",
+    "--green",
+    mix(dark ? "#f8f6f1" : "#111718", dark ? 67 : 64, accent),
   );
+  css.setProperty(
+    "--gold",
+    mix(dark ? "#fdf5ec" : "#251d15", dark ? 58 : 56, detail),
+  );
+  css.setProperty("--rule", mix("transparent", 78, accent));
+  css.setProperty("--ink", mix(dark ? "#efece6" : "#15191b", 92, ink));
   document
     .querySelectorAll(".theme")
     .forEach((b) => b.classList.toggle("on", b.dataset.theme === opt.t));
@@ -669,7 +765,12 @@ $("export").onclick = () => {
   let out = "# " + story + "\n\n";
   parts.forEach((p, i) => {
     out +=
-      "<!-- قطعه " + fa(i + 1) + " -->\n" + p.replaceAll("\n", "\n\n") + "\n\n";
+      "<!-- قطعه " +
+      fa(i + 1) +
+      " -->\n" +
+      (host.headings.includes(i) ? "## " : "") +
+      p.replaceAll("\n", "\n\n") +
+      "\n\n";
     s.list.forEach((r, j) => {
       if (r.at === i)
         out +=

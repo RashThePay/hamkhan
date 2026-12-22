@@ -1,5 +1,5 @@
 import { jwtVerify, importX509 } from "jose";
-const version = "0.2.0";
+const version = "0.2.1";
 const endpoint =
   "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
 let certs,

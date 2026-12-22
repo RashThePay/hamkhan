@@ -87,7 +87,7 @@ test("real node http server: GET, POST, unsupported methods, no identity leak", 
   t.after(() => server.close());
   const url = "http://127.0.0.1:" + server.address().port + "/api/doona";
   const health = await fetch(url);
-  assert.deepEqual(await health.json(), { ok: true, version: "0.2.0" });
+  assert.deepEqual(await health.json(), { ok: true, version: "0.2.1" });
   const post = await fetch(url, { method: "POST", body: '{"check":true}' });
   assert.equal(post.status, 401);
   assert.ok((await post.json()).error);

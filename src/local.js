@@ -2,11 +2,8 @@ const size = (s) => s.replace(/[\p{M}\p{Cf}]/gu, "").length;
 const dialog = (s) => /^\s*(?:[«“"–—−]|-\s)/u.test(s);
 const divider = (s) =>
   /^(?:[\s*⁂✦✧❦◆•#ـ_—–=\-·~◇]){2,}$|^[⁂✦❦*◆]$/u.test(s.trim());
-const heading = (s) =>
-  /^(chapter|part|book|act)\s+.{1,55}$/i.test(s.trim()) ||
-  /^(?:#{1,6}\s+.+|(?:فصل|بخش|پرده|باب|قسمت)\s+[^.؟!،]{1,34}|[۰-۹0-9٠-٩]{1,4})$/u.test(
-    s.trim(),
-  );
+import { chapterText } from "./chapters.js";
+const heading = (s) => /^#{1,6}\s+\S/.test(s.trim());
 function unit(p, start, end) {
   let text = p.text.slice(start, end);
   return { p, start, end, n: size(text.trim()), text };
@@ -64,7 +61,7 @@ function parse(raw) {
     breakNext = false;
   for (let m of raw.matchAll(/[^\n]+/g)) {
     if (!m[0].trim()) continue;
-    let text = m[0],
+    let text = m[0].replace(/^\\(?=\S)/, ""),
       prev = ps.at(-1),
       gap = prev ? raw.slice(prev.offset + prev.text.length, m.index) : "";
     let p = {
@@ -73,7 +70,7 @@ function parse(raw) {
       offset: m.index,
       gap,
       div: divider(text),
-      head: heading(text),
+      head: heading(m[0]),
       dialog: dialog(text),
       n: size(text.trim()),
       hard: breakNext || (gap.match(/\n/g) || []).length >= 3,
@@ -356,7 +353,7 @@ const defaults = [
   { t: 320, max: 450, limit: 680, line: 75, para: 340, gap: 30 },
 ].map((c) => ({ min: 0, extra: 50, gap: 16, group: true, ...c }));
 export function plan(text) {
-  const ps = parse(text),
+  const ps = parse(chapterText(text)),
     levels = segment(ps, defaults),
     units = [],
     starts = new Map();

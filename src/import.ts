@@ -72,13 +72,25 @@ export async function extract(file: File, progress): Promise<any> {
       });
     doc.querySelectorAll("br").forEach((e) => e.replaceWith("\n"));
     const blocks = Array.from(
-      doc.querySelectorAll("h1,h2,h3,h4,p,li,blockquote,div"),
-    ).filter((e) => !e.querySelector("p,div,li,h1,h2,h3,h4,blockquote"));
+      doc.querySelectorAll("h1,h2,h3,h4,h5,h6,p,li,blockquote,div"),
+    ).filter((e) => !e.querySelector("p,div,li,h1,h2,h3,h4,h5,h6,blockquote"));
     (outside ? extras : chapters).push(
       blocks
         .map((e) =>
           e.textContent?.trim()
-            ? (/^h[1-6]$/i.test(e.localName) ? "# " : "") + e.textContent.trim()
+            ? /^h[1-6]$/i.test(e.localName) ||
+              e.getAttribute("role") === "heading" ||
+              /(^|[ _-])(chapter[-_]?(title|number|num)|subtitle|chapterhead)([ _-]|$)/i.test(
+                e.getAttribute("class") || "",
+              )
+              ? "# " +
+                e.textContent
+                  .trim()
+                  .split(/\n+/)
+                  .map((t) => t.trim())
+                  .filter(Boolean)
+                  .join(" · ")
+              : e.textContent.trim()
             : "",
         )
         .filter(Boolean)

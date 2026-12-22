@@ -577,7 +577,23 @@
         display: none;
       }
     }
-  </style>
+  
+    #toc{color:var(--green);font-size:14px;max-width:23vw;overflow:hidden;padding:0 9px}
+    #toc span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+    #toc svg{flex-shrink:0}
+    #contents{padding:0;width:min(450px,94vw);background:var(--paper)}
+    #contents .row{padding:12px 18px;position:sticky;top:0;background:var(--paper);border-bottom:1px solid var(--rule)}
+    #contents strong{color:var(--green)}
+    #chapterList{padding:8px 12px 15px}
+    #chapterList button{width:100%;text-align:start;white-space:normal;display:flex;gap:12px;justify-content:flex-start;padding:11px 9px}
+    #chapterList bdi{flex:1;overflow-wrap:anywhere}
+    #chapterList small{font-size:12px;color:var(--low)}
+    #chapterList button[aria-current]{background:var(--rule);color:var(--green)}
+    #book .chapter-heading{font-size:1.24em;text-align:center;margin:0 auto 1.6em;font-weight:600;color:var(--green)}
+    #toc[hidden]{display:none}
+    @media(max-width:850px){#toc span{display:none}#toc{min-width:34px;padding:4px}header{gap:2px}}
+    @media(max-width:520px){header #count{position:static;transform:none;padding:0 3px;white-space:normal;font-size:11px;flex-shrink:1}header #home,header #foot{min-width:28px;padding:0 3px}#tools #guide{display:none}}
+    </style>
   <div id="app">
     <header>
       <button
@@ -586,7 +602,7 @@
         data-icon="M5 4v16M10 4v16M15 4l5 16"
       ></button
       ><button id="foot" title="پانویس‌ها">[۱]</button
-      ><button id="count" title="تغییر واحد پیشرفت"></button>
+      ><button id="toc" title="فهرست فصل‌ها" hidden data-icon="M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10"><span id="chapterLabel" dir="auto"></span></button><button id="count" title="تغییر واحد پیشرفت"></button>
       <div class="grow"></div>
       <div class="row" id="tools">
         <button
@@ -707,5 +723,6 @@
       <div id="logs"></div>
     </div>
   </dialog>
-  <script src="/reader.js"></script>
+  <dialog id="contents" aria-labelledby="tocHeading"><div class="row"><strong id="tocHeading">فهرست فصل‌ها</strong><button id="tocClose" aria-label="بستن فهرست">بستن ×</button></div><div id="chapterList"></div></dialog>
+<script src="/reader.js"></script>
 </html>

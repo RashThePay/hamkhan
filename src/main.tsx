@@ -1,3 +1,4 @@
+import { inspectLines, reviewed, chapterMap } from "./chapters.js";
 import { request } from "./engine";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -260,7 +261,10 @@ function App() {
       const parts = lines.map((list) =>
         list.map((a) => a.join(" ")).join("\n"),
       );
+      const chapters = chapterMap(parts, headings);
       const bridge: any = {
+        chapters,
+        palette: palettes[b.cover.pal],
         parts,
         lines,
         continued,
@@ -293,7 +297,7 @@ function App() {
         },
         persist(s) {
           const changes: any = {};
-          for (const field of ["i", "max", "done", "final"])
+          for (const field of ["i", "max", "done", "final", "reached"])
             if (s[field] !== undefined && s[field] !== run[field])
               changes[field] = s[field];
           if (!Object.keys(changes).length) return;
@@ -301,7 +305,20 @@ function App() {
           run.time = Date.now();
           put(path, id, { ...changes, time: run.time }).catch(report);
           put("books", b.id, {
-            progress: Math.round((100 * ends[run.max]) / units.length),
+            progress: Math.round(
+              (100 *
+                chapters.reduce((n, ch, j) => {
+                  const pos = run.reached?.[j] ?? (j === 0 ? 0 : -1);
+                  return (
+                    n +
+                    (pos >= ch.start
+                      ? ends[Math.min(ch.end - 1, pos)] -
+                        (ends[ch.start - 1] || 0)
+                      : 0)
+                  );
+                }, 0)) /
+                units.length,
+            ),
             time: run.time,
           }).catch(report);
         },
@@ -313,35 +330,7 @@ function App() {
     mount();
   }
   function inspect() {
-    const lines = raw.split("\n"),
-      changes: any[] = [];
-    const num = /^[۰-۹٠-٩0-9]{1,4}$/;
-    let contents = false;
-    for (const [i, t] of lines.entries()) {
-      const v = t.trim();
-      if (!v) continue;
-      const toc =
-        /^(فهرست( مطالب| مندرجات)?|contents|table of contents)$/i.test(v);
-      const entry = /(?:\.{2,}|…+|ـ{3,})\s*[۰-۹٠-٩0-9]+$/.test(v);
-      if (toc) contents = true;
-      const heading =
-        /^(?:chapter|part|book|فصل|بخش|باب|پرده)\s+.{1,55}$/i.test(v);
-      if (heading && !entry) contents = false;
-      if (
-        toc ||
-        entry ||
-        heading ||
-        num.test(v) ||
-        /^#+\s/.test(v) ||
-        (contents && v.length < 90)
-      )
-        changes.push({
-          i,
-          skip: toc || entry || num.test(v) || contents,
-          on: toc || entry || heading,
-        });
-      if (v.length >= 90) contents = false;
-    }
+    const changes = inspectLines(raw);
     if (!changes.length) {
       fail("فصل یا فهرست مشخصی پیدا نشد. عنوان را با # مشخص کن.");
       return;
@@ -370,27 +359,18 @@ function App() {
       included.add(i);
     }
     const result = await request(getToken, { model, sample });
-    let changes = Array.from(included)
-      .sort((a, b) => a - b)
-      .filter((i) => result.exclude.includes(i) || result.heads.includes(i))
-      .map((i) => ({ i, skip: result.exclude.includes(i), on: true }));
+    const changes = inspectLines(raw, {
+      heads: result.heads.filter((i) => included.has(i)),
+      exclude: result.exclude.filter((i) => included.has(i)),
+    });
     suggest({ ...result, changes });
   }
   function accept() {
-    const a = raw.split("\n"),
-      moved: string[] = [];
-    for (const item of proposal.changes)
-      if (item.on) {
-        let i = item.i;
-        if (item.skip) {
-          moved.push(a[i]);
-          a[i] = "";
-        } else a[i] = "# " + a[i].replace(/^#+\s*/, "");
-      }
+    const { body, moved } = reviewed(raw, proposal.changes);
     if (proposal.title) name(clean(proposal.title));
     if (proposal.author) by(clean(proposal.author));
     if (moved.length) notes([foot, ...moved].filter(Boolean).join("\n"));
-    text(a.join("\n"));
+    text(body);
     if (!proposal.local) theme(proposal.useTheme === false ? null : proposal);
     suggest(null);
   }
@@ -453,7 +433,6 @@ function App() {
     (b) =>
       !!b.archived === archive && (b.title + " " + b.author).includes(query),
   );
-  const reviewLines = proposal ? raw.split("\n") : [];
   const close = () => {
     if (!busy) show("");
   };
@@ -844,6 +823,28 @@ function App() {
                     </label>
                   </>
                 )}
+                <div className="line">
+                  <strong>
+                    {fa(proposal.changes.filter((x) => !x.skip && x.on).length)}{" "}
+                    فصل انتخاب شده
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const on = proposal.changes.some((x) => !x.skip && !x.on);
+                      suggest({
+                        ...proposal,
+                        changes: proposal.changes.map((x) =>
+                          x.skip ? x : { ...x, on },
+                        ),
+                      });
+                    }}
+                  >
+                    {proposal.changes.some((x) => !x.skip && !x.on)
+                      ? "انتخاب همهٔ فصل‌ها"
+                      : "لغو انتخاب فصل‌ها"}
+                  </button>
+                </div>
                 <div className="choices">
                   {proposal.changes.map((x) => (
                     <label key={x.i} className="line">
@@ -851,12 +852,16 @@ function App() {
                         type="checkbox"
                         checked={x.on}
                         onChange={() => {
-                          x.on = !x.on;
-                          suggest({ ...proposal });
+                          suggest({
+                            ...proposal,
+                            changes: proposal.changes.map((y) =>
+                              y === x ? { ...y, on: !y.on } : y,
+                            ),
+                          });
                         }}
                       />
                       {x.skip ? "انتقال به پیوست" : "عنوان فصل"} ·{" "}
-                      <bdi>{reviewLines[x.i]?.slice(0, 110)}</bdi>
+                      <bdi>{x.label}</bdi>
                     </label>
                   ))}
                 </div>
@@ -895,11 +900,20 @@ function App() {
                 خوانش جدید
               </button>
               <button
-                onClick={() => {
-                  const cover = distinct(books.map((b) => b.cover));
-                  choose({ ...pick, cover });
-                  put("books", pick.id, { cover }).catch(report);
-                }}
+                disabled={!!busy}
+                onClick={() =>
+                  work(async () => {
+                    const cover = distinct(books.map((b) => b.cover));
+                    if (cover.pal === pick.cover.pal)
+                      cover.pal =
+                        (cover.pal +
+                          1 +
+                          Math.floor(Math.random() * (palettes.length - 1))) %
+                        palettes.length;
+                    await put("books", pick.id, { cover });
+                    choose({ ...pick, cover });
+                  })
+                }
               >
                 <RefreshCw size={17} />
                 طرح تازه
