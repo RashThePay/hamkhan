@@ -1,18 +1,3 @@
-import { get as loadCache, set as saveCache } from "idb-keyval";
-async function cacheFor(units, model, owner) {
-  const bytes = new TextEncoder().encode(JSON.stringify([owner, model, units]));
-  const sum = await crypto.subtle.digest("SHA-256", bytes);
-  const prefix =
-    "hk.score.v1." +
-    Array.from(new Uint8Array(sum), (v) =>
-      v.toString(16).padStart(2, "0"),
-    ).join("") +
-    ".";
-  return {
-    load: (i: string) => loadCache(prefix + i),
-    save: (i: string, v) => saveCache(prefix + i, v),
-  };
-}
 import { request } from "./engine";
 import React, { useState as state, useEffect as effect } from "react";
 import { createRoot } from "react-dom/client";
@@ -39,14 +24,15 @@ import {
   upload,
   read,
 } from "./store";
-import { split, group, score, prepare } from "./engine";
+import { plan } from "./local.js";
+import { group, prepare } from "./engine";
 import { distinct, art, palettes } from "./art";
-import { extract } from "./import";
+import { extract, clean } from "./import";
 import sample from "./sample.txt?raw";
 import "./style.css";
 const uid = () => crypto.randomUUID(),
   fa = (n) => Number(n).toLocaleString("fa-IR"),
-  targets = [15, 25, 40, 60, 90];
+  targets = ["تمرکز بالا", "عادی", "روان"];
 const statusText = (e) =>
   e.code === "permission-denied"
     ? "دسترسی رد شد. UID و قواعد Firestore را بررسی کن."
@@ -68,6 +54,25 @@ function Panel({ title, close, children }) {
 }
 function Cover({ book: b }) {
   const c = b.cover;
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const box = ref.current!,
+      h = box.querySelector("strong")!,
+      a = box.querySelector("small")!;
+    function fit() {
+      let n = 9.3;
+      do {
+        h.style.fontSize = n + "cqw";
+        a.style.fontSize = Math.min(5.6, n * 0.8) + "cqw";
+        n -= 0.25;
+      } while (n > 1.3 && box.scrollHeight > box.clientHeight + 1);
+    }
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    fit();
+    document.fonts.ready.then(fit);
+    return () => ro.disconnect();
+  }, [b.title, b.author]);
   return (
     <div
       className="book"
@@ -76,9 +81,9 @@ function Cover({ book: b }) {
         color: [1, 3, 5, 7, 9, 12, 14].includes(c.pal) ? "#fff8e9" : "#202928",
       }}
     >
-      <div className="caption">
-        <strong>{b.title}</strong>
-        <small>{b.author}</small>
+      <div ref={ref} className="caption" title={b.title}>
+        <strong dir="auto">{b.title}</strong>
+        <small dir="auto">{b.author}</small>
       </div>
       <svg
         viewBox="0 137 320 314"
@@ -92,7 +97,11 @@ function Cover({ book: b }) {
   );
 }
 function App() {
-  const [stopped, stop] = state("");
+  const [proposal, suggest] = state<any>(null),
+    [design, theme] = state<any>(null),
+    [direction, dir] = state("auto"),
+    [preview, peek] = state<any>(null);
+
   const [legacy, setLegacy] = state(() =>
     Boolean(localStorage.getItem("doona")),
   );
@@ -110,13 +119,13 @@ function App() {
     [author, by] = state(""),
     [raw, text] = state(""),
     [foot, notes] = state(""),
-    [target, amount] = state(40),
-    [smart, ai] = state(false),
+    [target, amount] = state(1),
     [model, engine] = state(localStorage.getItem("model") || "gpt-6-luna"),
     [diagnosis, diagnose] = state("");
   effect(() => {
-    stop("");
-  }, [raw, model, smart]);
+    suggest(null);
+    peek(null);
+  }, [raw, model, title, author]);
   const getToken = async () => {
     if (!auth?.currentUser)
       throw Error("برای پردازش با دونا ورود با Firebase لازم است.");
@@ -220,13 +229,28 @@ function App() {
     }
     let version = 0;
     function mount() {
-      const ends = group(units, run.target, run.keep);
+      const keep = run.keep || [],
+        ends = data.boundaries
+          ? [
+              ...keep,
+              ...data.boundaries[run.target].filter(
+                (n) => n > (keep.at(-1) || 0),
+              ),
+            ]
+          : group(units, run.target, keep);
+      const headings: number[] = [],
+        dividers: Record<number, string[]> = {};
       let last = 0;
       const continued: boolean[] = [];
       const lines = ends.map((limit, i) => {
         const para: string[][] = [];
         continued[i] = !units[last].p;
         for (const x of units.slice(last, limit)) {
+          if (x.d) {
+            (dividers[para.length ? i + 1 : i] ??= []).push(x.text);
+            continue;
+          }
+          if (x.h) headings.push(i);
           if (!para.length || x.p) para.push([]);
           para.at(-1)!.push(x.text);
         }
@@ -240,6 +264,10 @@ function App() {
         parts,
         lines,
         continued,
+        headings,
+        dividers,
+        levels: !!data.boundaries,
+        direction: b.direction || "auto",
         book: b.id,
         title: b.title,
         foot: data.foot,
@@ -284,28 +312,95 @@ function App() {
     }
     mount();
   }
-  async function add(localRest = false) {
+  function inspect() {
+    const lines = raw.split("\n"),
+      changes: any[] = [];
+    const num = /^[۰-۹٠-٩0-9]{1,4}$/;
+    let contents = false;
+    for (const [i, t] of lines.entries()) {
+      const v = t.trim();
+      if (!v) continue;
+      const toc =
+        /^(فهرست( مطالب| مندرجات)?|contents|table of contents)$/i.test(v);
+      const entry = /(?:\.{2,}|…+|ـ{3,})\s*[۰-۹٠-٩0-9]+$/.test(v);
+      if (toc) contents = true;
+      const heading =
+        /^(?:chapter|part|book|فصل|بخش|باب|پرده)\s+.{1,55}$/i.test(v);
+      if (heading && !entry) contents = false;
+      if (
+        toc ||
+        entry ||
+        heading ||
+        num.test(v) ||
+        /^#+\s/.test(v) ||
+        (contents && v.length < 90)
+      )
+        changes.push({
+          i,
+          skip: toc || entry || num.test(v) || contents,
+          on: toc || entry || heading,
+        });
+      if (v.length >= 90) contents = false;
+    }
+    if (!changes.length) {
+      fail("فصل یا فهرست مشخصی پیدا نشد. عنوان را با # مشخص کن.");
+      return;
+    }
+    suggest({ local: true, changes, useTheme: false, title: "", author: "" });
+  }
+  async function analyze() {
+    const rows = raw.split("\n");
+    const ids = rows.map((_, i) => i).filter((i) => rows[i].trim());
+    const candidates = [
+      ...new Set([
+        ...ids.slice(0, 25),
+        ...ids.filter((i) =>
+          /^\s*(?:#|فصل|بخش|chapter|part|contents|فهرست)/i.test(rows[i]),
+        ),
+        ...ids.slice(-6),
+        ...ids.filter((i) => rows[i].length < 70),
+      ]),
+    ];
+    const included = new Set<number>();
+    let sample = JSON.stringify([title.slice(0, 200), author.slice(0, 200)]);
+    for (const i of candidates) {
+      let v = "\n" + JSON.stringify([i, rows[i].slice(0, 240)]);
+      if (sample.length + v.length > 15000) break;
+      sample += v;
+      included.add(i);
+    }
+    const result = await request(getToken, { model, sample });
+    let changes = Array.from(included)
+      .sort((a, b) => a - b)
+      .filter((i) => result.exclude.includes(i) || result.heads.includes(i))
+      .map((i) => ({ i, skip: result.exclude.includes(i), on: true }));
+    suggest({ ...result, changes });
+  }
+  function accept() {
+    const a = raw.split("\n"),
+      moved: string[] = [];
+    for (const item of proposal.changes)
+      if (item.on) {
+        let i = item.i;
+        if (item.skip) {
+          moved.push(a[i]);
+          a[i] = "";
+        } else a[i] = "# " + a[i].replace(/^#+\s*/, "");
+      }
+    if (proposal.title) name(clean(proposal.title));
+    if (proposal.author) by(clean(proposal.author));
+    if (moved.length) notes([foot, ...moved].filter(Boolean).join("\n"));
+    text(a.join("\n"));
+    if (!proposal.local) theme(proposal.useTheme === false ? null : proposal);
+    suggest(null);
+  }
+  async function add() {
     const input = prepare(raw, false);
     if (!input.body || !title.trim()) throw Error("عنوان و متن را وارد کن.");
-    const a = split(input.body),
-      cover = distinct(books.map((b) => b.cover)),
-      res = smart
-        ? await score(
-            a,
-            model,
-            getToken,
-            working,
-            await cacheFor(a, model, user.uid),
-            localRest,
-          ).catch((e) => {
-            stop(e.message);
-            throw e;
-          })
-        : { units: a, design: undefined };
-    if (res.design) {
-      cover.pal = res.design.palette;
-      cover.layout = res.design.layout;
-    }
+    const cover = distinct(books.map((b) => b.cover)),
+      res = plan(input.body);
+    if (design?.palette != null) cover.pal = design.palette;
+    if (design?.layout != null) cover.layout = design.layout;
     let b = {
       id: uid(),
       time: Date.now(),
@@ -313,12 +408,13 @@ function App() {
       author: author.trim(),
       cover,
       target,
-      font: res.design?.font || "",
+      direction,
+      font: design?.font || "",
       archived: false,
       progress: 0,
     };
     const data = {
-      units: res.units,
+      ...res,
       foot: [foot, input.foot].filter(Boolean).join("\n"),
     };
     working("ذخیره در کتابخانه…");
@@ -327,7 +423,8 @@ function App() {
     name("");
     by("");
     notes("");
-    ai(false);
+    theme(null);
+    dir("auto");
     await start(b, undefined, data);
   }
   if (auth && (!user || user.uid !== owner))
@@ -356,6 +453,7 @@ function App() {
     (b) =>
       !!b.archived === archive && (b.title + " " + b.author).includes(query),
   );
+  const reviewLines = proposal ? raw.split("\n") : [];
   const close = () => {
     if (!busy) show("");
   };
@@ -462,7 +560,8 @@ function App() {
                   name("اتاق پرنده‌ها");
                   by("داستان نمونه");
                   notes("");
-                  ai(false);
+                  theme(null);
+                  dir("auto");
                   show("add");
                 }}
               >
@@ -528,21 +627,16 @@ function App() {
                 try {
                   await request(getToken, {
                     model,
-                    first: true,
-                    parts: [
-                      { text: "باران بند آمد.", p: true },
-                      { text: "در را باز کردم.", p: true },
-                      { text: "صبح بود.", p: false },
-                    ],
+                    sample: '["باران",""]\n[0,"فصل اول"]\n[1,"باران بند آمد."]',
                   });
-                  diagnose(model + " · سه امتیاز معتبر دریافت شد.");
+                  diagnose(model + " · پاسخ معتبر دریافت شد.");
                 } catch (e) {
                   diagnose(model + " · " + (e as Error).message);
                 }
               })
             }
           >
-            آزمون واقعی مدل با ۳ جمله (هزینه‌دار)
+            آزمون واقعی مدل با نمونهٔ کوتاه (هزینه‌دار)
           </button>
           <small>{diagnosis}</small>
           {legacy && (
@@ -575,31 +669,47 @@ function App() {
         <Panel title="افزودن داستان" close={close}>
           <fieldset disabled={!!busy}>
             <label>
-              فایل EPUB، DOCX، TXT یا Markdown
+              فایل PDF، EPUB، DOCX، TXT یا Markdown
               <input
                 type="file"
-                accept=".epub,.txt,.md,.markdown,.docx"
+                accept=".pdf,.epub,.txt,.md,.markdown,.docx"
                 onChange={(e) => {
                   const f = e.target.files?.[0];
+                  e.target.value = "";
                   if (f)
                     work(async () => {
-                      const input = prepare(await extract(f), false);
-                      name(f.name.replace(/\.[^.]+$/, ""));
-                      by("");
+                      const result = await extract(f, working);
+                      if (!result) return;
+                      const input = prepare(result.body, false);
+                      const fallback = clean(f.name.replace(/\.[^.]+$/, ""));
+                      name(
+                        clean(result.title).replace(
+                          /^(untitled|unknown|microsoft word.*)$/i,
+                          "",
+                        ) || fallback,
+                      );
+                      by(clean(result.author));
                       text(input.body);
-                      notes(input.foot);
+                      notes(
+                        [input.foot, result.foot].filter(Boolean).join("\n"),
+                      );
+                      theme(null);
+                      dir("auto");
                     });
                 }}
               />
             </label>
+            {busy && <p role="status">{busy}</p>}
             <div className="line">
               <input
                 placeholder="عنوان داستان"
                 value={title}
-                maxLength={150}
+                dir="auto"
+                maxLength={300}
                 onChange={(e) => name(e.target.value)}
               />
               <input
+                dir="auto"
                 placeholder="نویسنده"
                 value={author}
                 onChange={(e) => by(e.target.value)}
@@ -607,6 +717,7 @@ function App() {
             </div>
             <textarea
               placeholder="متن داستان را اینجا بچسبان یا بعد از ورود فایل اصلاح کن…"
+              dir={direction as any}
               value={raw}
               onChange={(e) => text(e.target.value)}
             />
@@ -624,48 +735,144 @@ function App() {
             </div>
             <details open={!!foot}>
               <summary>پانویس‌ها و پیوست‌های خارج از شمارش</summary>
-              <textarea value={foot} onChange={(e) => notes(e.target.value)} />
+              <textarea
+                dir="auto"
+                value={foot}
+                onChange={(e) => notes(e.target.value)}
+              />
             </details>
             <label>
-              تعداد کلمهٔ هدف
+              سطح مطالعه
               <select value={target} onChange={(e) => amount(+e.target.value)}>
-                {targets.map((n) => (
-                  <option value={n} key={n}>
-                    {fa(n)}
+                {targets.map((n, i) => (
+                  <option value={i} key={n}>
+                    {n}
                   </option>
                 ))}
               </select>
             </label>
-            <label className="line">
-              <input
-                type="checkbox"
-                disabled={!auth}
-                checked={smart}
-                onChange={(e) => ai(e.target.checked)}
-              />
-              قطعه‌بندی و پیشنهاد تم با دونا{!auth && " (نیازمند ورود)"}
+            <label>
+              جهت متن
+              <select value={direction} onChange={(e) => dir(e.target.value)}>
+                <option value="auto">خودکار برای هر بند</option>
+                <option value="ltr">انگلیسی · چپ به راست</option>
+                <option value="rtl">فارسی · راست به چپ</option>
+              </select>
             </label>
             <small>
-              {smart
-                ? "متن اصلی برای پردازش به " +
-                  model +
-                  " فرستاده می‌شود. امتیازهای تأییدشده در همین مرورگر ذخیره می‌شوند."
-                : "قطعه‌بندی محلی با حفظ پاراگراف‌ها، بدون ارسال به مدل"}
+              عنوان فصل را با # و یک فاصله شروع کن. بخش‌های کنارگذاشته‌شده را در
+              پانویس‌ها بررسی کن.
             </small>
-            {stopped && !busy && (
-              <div role="alert">
-                <p dir="auto">{stopped}</p>
-                <small>
-                  ادامه با همین متن و مدل، فقط بخش‌های باقی‌مانده را می‌فرستد.
-                  در صورت خطای قالب، درخواست بعدی کوچک‌تر می‌شود.
-                </small>
-                <button type="button" onClick={() => work(() => add(true))}>
-                  تکمیل باقی‌مانده به‌صورت محلی
-                </button>
+            <button
+              disabled={!raw.trim()}
+              onClick={() =>
+                work(async () => {
+                  let a = plan(prepare(raw, false).body);
+                  peek(a);
+                })
+              }
+            >
+              پیش‌نمایش تقطیع محلی
+            </button>
+            {preview && (
+              <div className="preview">
+                {fa(preview.boundaries[target].length)} قطعه
+                {preview.boundaries[target].slice(0, 12).map((end, j, arr) => (
+                  <p dir="auto" key={end}>
+                    {preview.units
+                      .slice(arr[j - 1] || 0, end)
+                      .map((u) => u.text)
+                      .join(" ")}
+                  </p>
+                ))}
               </div>
             )}
-            <button className="primary" onClick={() => work(add)}>
-              {busy || (stopped ? "ادامه با دونا" : "افزودن و خواندن")}
+            <button disabled={!raw.trim()} onClick={inspect}>
+              بازبینی محلی فصل‌ها و فهرست
+            </button>
+            <details>
+              <summary>پیشنهاد مشخصات، فصل‌ها و تم با دونا</summary>
+              <small>
+                با زدن دکمه، عنوان، نویسنده و نمونه‌هایی از ابتدا، انتها و
+                سطرهای کوتاه کتاب تا ۱۵ هزار نویسه به {model} ارسال می‌شود.
+                تقطیع همیشه محلی است.
+              </small>
+              <button
+                disabled={!auth || !raw.trim()}
+                onClick={() => work(analyze)}
+              >
+                {auth ? "دریافت پیشنهاد" : "نیازمند ورود به حساب"}
+              </button>
+            </details>
+            {proposal && (
+              <div className="proposal">
+                <p>
+                  {proposal.local ? "بازبینی ساختار" : "پیشنهاد دونا"} · فقط
+                  موارد علامت‌خورده اعمال می‌شوند.
+                </p>
+                {!proposal.local && (
+                  <>
+                    <label>
+                      عنوان پیشنهادی
+                      <input
+                        dir="auto"
+                        value={proposal.title}
+                        onChange={(e) =>
+                          suggest({ ...proposal, title: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label>
+                      نویسنده
+                      <input
+                        dir="auto"
+                        value={proposal.author}
+                        onChange={(e) =>
+                          suggest({ ...proposal, author: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="line">
+                      <input
+                        type="checkbox"
+                        checked={proposal.useTheme !== false}
+                        onChange={(e) =>
+                          suggest({ ...proposal, useTheme: e.target.checked })
+                        }
+                      />
+                      استفاده از تم پیشنهادی
+                    </label>
+                  </>
+                )}
+                <div className="choices">
+                  {proposal.changes.map((x) => (
+                    <label key={x.i} className="line">
+                      <input
+                        type="checkbox"
+                        checked={x.on}
+                        onChange={() => {
+                          x.on = !x.on;
+                          suggest({ ...proposal });
+                        }}
+                      />
+                      {x.skip ? "انتقال به پیوست" : "عنوان فصل"} ·{" "}
+                      <bdi>{reviewLines[x.i]?.slice(0, 110)}</bdi>
+                    </label>
+                  ))}
+                </div>
+                <button onClick={accept}>اعمال پیشنهادها</button>
+                <button onClick={() => suggest(null)}>انصراف</button>
+              </div>
+            )}
+            {design && (
+              <button onClick={() => theme(null)}>حذف تم پیشنهادی</button>
+            )}
+            <button
+              className="primary"
+              disabled={!!proposal}
+              onClick={() => work(add)}
+            >
+              {busy || "افزودن و خواندن"}
             </button>
           </fieldset>
         </Panel>

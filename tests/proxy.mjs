@@ -16,7 +16,7 @@ const req = {
   headers: { authorization: "Bearer example" },
   body: {
     model: "gpt-6-luna",
-    first: true,
+    sample: "text",
     parts: [{ text: "آسمان.", p: true }],
   },
 };
@@ -44,19 +44,25 @@ test("rejects unauthorized and incomplete configuration before any upstream call
   }
   assert.equal(sent, 0);
 });
-test("only allowed upstream receives the application key, returns scores only", async () => {
+test("only allowed upstream receives the application key, filters output", async () => {
   const [code, out] = await handle(req, env, good, async (url, opts) => {
     assert.equal(url, "https://platform.doona.ai/v1/chat/completions");
     assert.equal(opts.headers.Authorization, "Bearer test-secret");
     return {
       ok: true,
       json: async () => ({
-        choices: [{ message: { content: '{"scores":[3],"raw":"discard"}' } }],
+        choices: [{ message: { content: '{"title":"Test","raw":"discard"}' } }],
       }),
     };
   });
   assert.equal(code, 200);
-  assert.deepEqual(out, { scores: [3] });
+  assert.deepEqual(out, {
+    title: "Test",
+    author: "",
+    heads: [],
+    exclude: [],
+    font: "V",
+  });
   const [bad] = await handle(req, env, good, async () => ({
     ok: false,
     status: 429,
@@ -81,7 +87,7 @@ test("real node http server: GET, POST, unsupported methods, no identity leak", 
   t.after(() => server.close());
   const url = "http://127.0.0.1:" + server.address().port + "/api/doona";
   const health = await fetch(url);
-  assert.deepEqual(await health.json(), { ok: true, version: "0.1.4" });
+  assert.deepEqual(await health.json(), { ok: true, version: "0.2.0" });
   const post = await fetch(url, { method: "POST", body: '{"check":true}' });
   assert.equal(post.status, 401);
   assert.ok((await post.json()).error);
@@ -150,38 +156,32 @@ test("Firebase format verification including owner, provider, issuer and time ch
   ])
     assert.equal((await check(change))[0], 403);
 });
-test("model reply variants and exact error diagnostics", async () => {
-  for (const model of ["gpt-6-luna", "gpt-oss-120b", "claude-haiku-5-5"]) {
-    const input = { ...req, body: { ...req.body, model } };
-    for (const [content, code] of [
-      ["[2]", undefined],
-      ['{"scores":[۲,]}', undefined],
-      ['```json\n{"scores":[2]}\n```', undefined],
-      [[{ type: "text", text: '{"scores":[2]}' }], undefined],
-      ['<think>thinking</think>{"scores":[2]}', undefined],
-      ['{"scores":[2,3]}', "MODEL_COUNT"],
-      ["", "MODEL_EMPTY"],
-      ["[9]", "MODEL_RANGE"],
-      ['{"scores":[', "MODEL_JSON"],
-    ]) {
-      const [status, result] = await handle(input, env, good, async () =>
-        Response.json({ choices: [{ message: { content } }] }),
-      );
-      assert.equal(status, code ? 502 : 200);
-      assert.equal(result.code, code);
-      if (!code) assert.deepEqual(result.scores, [2]);
-    }
-    for (const [res, code] of [
-      [new Response("html"), "DOONA_JSON"],
-      [new Response("", { status: 429 }), "DOONA_HTTP_429"],
-      [
-        Response.json({ choices: [{ finish_reason: "length" }] }),
-        "MODEL_LENGTH",
-      ],
-    ]) {
-      const [, out] = await handle(input, env, good, async () => res);
-      assert.equal(out.code, code);
-      assert.equal(out.model, model);
-    }
-  }
+test("only metadata and design, no segmentation or model rewriting", async () => {
+  const [code, out] = await handle(req, env, good, async (url, o) => {
+    const body = JSON.parse(o.body);
+    assert.equal(body.max_completion_tokens, 2048);
+    assert.equal(body.messages[1].content, "text");
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content:
+                '```json\n{"author":"A","palette":13,"layout":34,"font":"G","heads":[2,"3",-1],"scores":[3],"text":"changed"}\n```',
+            },
+          },
+        ],
+      }),
+    };
+  });
+  assert.equal(code, 200);
+  assert.deepEqual(out, {
+    title: "",
+    author: "A",
+    palette: 13,
+    font: "G",
+    heads: [2],
+    exclude: [],
+  });
 });

@@ -328,3 +328,58 @@ iframe {
     font-size: 11px;
   }
 }
+.caption strong,
+.caption small {
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  text-align: start;
+  overflow: visible;
+}
+.caption {
+  padding-top: 5%;
+}
+.preview {
+  max-height: 210px;
+  overflow: auto;
+  background: #7771;
+  padding: 10px;
+  border-radius: 12px;
+}
+.preview p {
+  border-bottom: 1px solid #9995;
+  padding: 7px;
+  line-height: 1.9;
+  text-align: start;
+}
+textarea[dir="auto"] {
+  unicode-bidi: plaintext;
+}
+input[dir],
+textarea[dir] {
+  text-align: start;
+}
+details small {
+  display: block;
+  line-height: 1.8;
+}
+.proposal {
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 12px;
+  background: #fff;
+}
+.choices {
+  max-height: 34vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.choices label {
+  padding: 5px;
+  border-bottom: 1px solid var(--line);
+}
+input[type="checkbox"] {
+  flex-shrink: 0;
+  accent-color: var(--accent);
+}

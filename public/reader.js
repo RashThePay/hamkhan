@@ -48,6 +48,15 @@ Object.assign(s, host.state);
 opt.story = localStorage.getItem("font." + host.book) || host.font || opt.story;
 $("title").textContent = story;
 $("home").onclick = () => host.exit();
+$("title").dir = "auto";
+$("notesText").style.unicodeBidi = "plaintext";
+if (host.levels) {
+  const sel = $("target");
+  sel.parentElement.firstChild.textContent = "سطح مطالعه برای ادامه";
+  sel.replaceChildren(
+    ...["تمرکز بالا", "عادی", "روان"].map((n, i) => new Option(n, i)),
+  );
+}
 $("target").value = host.target;
 $("target").onchange = () => host.resize(+$("target").value);
 $("notesText").textContent = host.foot;
@@ -89,6 +98,12 @@ let spans = [],
   words = [],
   total = 0;
 parts.forEach((s, i) => {
+  for (const d of host.dividers?.[i] || []) {
+    const div = document.createElement("div");
+    div.textContent = d;
+    div.style.cssText = "text-align:center;margin:1.4em auto";
+    $("book").append(div);
+  }
   s.split("\n").forEach((line, j) => {
     let p;
     if (j === 0 && host.continued[i]) {
@@ -96,6 +111,11 @@ parts.forEach((s, i) => {
       p.append(" ");
     } else {
       p = document.createElement("p");
+      p.dir = host.direction || "auto";
+      p.style.textAlign = "start";
+      if (host.headings?.includes(i))
+        p.style.cssText =
+          "text-align:center;margin:2em auto 1em;font-size:1.15em;font-weight:600";
       $("book").append(p);
     }
     host.lines[i][j].forEach((chunk, k) => {
@@ -112,6 +132,12 @@ parts.forEach((s, i) => {
   });
   words.push(total);
 });
+for (const d of host.dividers?.[parts.length] || []) {
+  const div = document.createElement("div");
+  div.textContent = d;
+  div.style.textAlign = "center";
+  $("book").append(div);
+}
 const units = ["قطعه", "کلمه", "صفحه", "درصد", "مخفی"];
 function info() {
   let n = words[s.i],
