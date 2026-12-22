@@ -23,6 +23,9 @@ import {
   put,
   watch,
   upload,
+  eraseArchive,
+  removeEmpty,
+  appendReaction,
   read,
 } from "./store";
 import { plan } from "./local.js";
@@ -98,6 +101,7 @@ function Cover({ book: b }) {
   );
 }
 function App() {
+  const [editing, edit] = state<any>(null);
   const [proposal, suggest] = state<any>(null),
     [design, theme] = state<any>(null),
     [direction, dir] = state("auto"),
@@ -210,8 +214,40 @@ function App() {
     history([]);
     show("book");
   }
+  function resetForm() {
+    edit(null);
+    text("");
+    by("");
+    notes("");
+    name("");
+    amount(1);
+    theme(null);
+    dir("auto");
+    suggest(null);
+    peek(null);
+  }
+  async function editor(b) {
+    const d = await read(b.id, b.rev);
+    let lines: string[] = [];
+    for (const u of d.units) {
+      if (u.p || !lines.length) lines.push((u.h ? "# " : "") + u.text);
+      else lines[lines.length - 1] += " " + u.text;
+    }
+    const body = d.source ?? lines.join("\n");
+    resetForm();
+    edit({ book: b, body, foot: d.foot || "" });
+    name(b.title);
+    by(b.author || "");
+    notes(d.foot || "");
+    text(body);
+    dir(b.direction || "auto");
+    amount(d.boundaries ? b.target : 1);
+    show("add");
+  }
+  const latest = runs.find((r) => (r.rev || "") === (pick?.rev || ""));
   async function start(b, run?, source?) {
-    const data = source || (await read(b.id)),
+    const data =
+        source || (await read(b.id, run ? run.rev || "" : b.rev || "")),
       id = run?.id || uid(),
       path = "books/" + b.id + "/runs",
       units = data.units;
@@ -223,7 +259,8 @@ function App() {
         max: 0,
         done: false,
         final: "",
-        target: b.target,
+        target: data.boundaries ? b.target : 40,
+        rev: b.rev || "",
         keep: [],
       };
       await put(path, id, run);
@@ -281,13 +318,19 @@ function App() {
         tint: palettes[b.cover.pal][1],
         path: path + "/" + id,
         state: { ...run, list: [] },
+        ask: async (task, sample, lang) => {
+          if (!auth)
+            throw Error("برای استفاده از دونا، ورود به حساب هم‌خوان لازم است.");
+          const r = await request(getToken, { model, task, sample, lang });
+          return r.answer;
+        },
         exit() {
           frame("");
           show("");
           delete (window as any).readerBridge;
         },
         append(item) {
-          put(path + "/" + id + "/reactions", item.id, item).catch(report);
+          appendReaction(b.id, id, item).catch(report);
         },
         resize(n) {
           run.keep = ends.slice(0, run.max + 1);
@@ -304,23 +347,24 @@ function App() {
           Object.assign(run, changes);
           run.time = Date.now();
           put(path, id, { ...changes, time: run.time }).catch(report);
-          put("books", b.id, {
-            progress: Math.round(
-              (100 *
-                chapters.reduce((n, ch, j) => {
-                  const pos = run.reached?.[j] ?? (j === 0 ? 0 : -1);
-                  return (
-                    n +
-                    (pos >= ch.start
-                      ? ends[Math.min(ch.end - 1, pos)] -
-                        (ends[ch.start - 1] || 0)
-                      : 0)
-                  );
-                }, 0)) /
-                units.length,
-            ),
-            time: run.time,
-          }).catch(report);
+          if ((run.rev || "") === (b.rev || ""))
+            put("books", b.id, {
+              progress: Math.round(
+                (100 *
+                  chapters.reduce((n, ch, j) => {
+                    const pos = run.reached?.[j] ?? (j === 0 ? 0 : -1);
+                    return (
+                      n +
+                      (pos >= ch.start
+                        ? ends[Math.min(ch.end - 1, pos)] -
+                          (ends[ch.start - 1] || 0)
+                        : 0)
+                    );
+                  }, 0)) /
+                  units.length,
+              ),
+              time: run.time,
+            }).catch(report);
         },
       };
       (window as any).readerBridge = bridge;
@@ -377,7 +421,9 @@ function App() {
   async function add() {
     const input = prepare(raw, false);
     if (!input.body || !title.trim()) throw Error("عنوان و متن را وارد کن.");
-    const cover = distinct(books.map((b) => b.cover)),
+    const cover = editing
+        ? { ...editing.book.cover }
+        : distinct(books.map((b) => b.cover)),
       res = plan(input.body);
     if (design?.palette != null) cover.pal = design.palette;
     if (design?.layout != null) cover.layout = design.layout;
@@ -395,9 +441,40 @@ function App() {
     };
     const data = {
       ...res,
+      ...(input.body.length <= 500000 ? { source: input.body } : {}),
       foot: [foot, input.foot].filter(Boolean).join("\n"),
     };
     working("ذخیره در کتابخانه…");
+    if (editing) {
+      const old = books.find((b) => b.id === editing.book.id);
+      if (!old || old.rev !== editing.book.rev)
+        throw Error("نسخهٔ کتاب تغییر کرده. دوباره بازش کن.");
+      const changed =
+        input.body !== editing.body.trim() || editing.foot !== data.foot;
+      const updated = {
+        ...old,
+        ...b,
+        id: old.id,
+        archived: old.archived,
+        font: design?.font || old.font || "",
+        rev: changed ? uid() : old.rev || "",
+        progress: changed ? 0 : old.progress || 0,
+      };
+      if (changed) await upload(updated, data);
+      else
+        await put("books", old.id, {
+          title: updated.title,
+          author: updated.author,
+          direction,
+          cover,
+          target,
+          font: updated.font,
+          time: updated.time,
+        });
+      resetForm();
+      open(updated);
+      return;
+    }
     await upload(b, data);
     text("");
     name("");
@@ -434,7 +511,10 @@ function App() {
       !!b.archived === archive && (b.title + " " + b.author).includes(query),
   );
   const close = () => {
-    if (!busy) show("");
+    if (!busy) {
+      if (editing) resetForm();
+      show("");
+    }
   };
   const msg = error && (
     <button className="err" onClick={() => fail("")}>
@@ -645,39 +725,47 @@ function App() {
         </Panel>
       )}
       {panel === "add" && (
-        <Panel title="افزودن داستان" close={close}>
+        <Panel title={editing ? "ویرایش کتاب" : "افزودن داستان"} close={close}>
           <fieldset disabled={!!busy}>
-            <label>
-              فایل PDF، EPUB، DOCX، TXT یا Markdown
-              <input
-                type="file"
-                accept=".pdf,.epub,.txt,.md,.markdown,.docx"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (f)
-                    work(async () => {
-                      const result = await extract(f, working);
-                      if (!result) return;
-                      const input = prepare(result.body, false);
-                      const fallback = clean(f.name.replace(/\.[^.]+$/, ""));
-                      name(
-                        clean(result.title).replace(
-                          /^(untitled|unknown|microsoft word.*)$/i,
-                          "",
-                        ) || fallback,
-                      );
-                      by(clean(result.author));
-                      text(input.body);
-                      notes(
-                        [input.foot, result.foot].filter(Boolean).join("\n"),
-                      );
-                      theme(null);
-                      dir("auto");
-                    });
-                }}
-              />
-            </label>
+            {editing ? (
+              <p className="versionHint">
+                با تغییر متن یا فصل‌بندی، خوانش تازه از نسخهٔ اصلاح‌شده شروع
+                می‌شود. خوانش‌های قبلی و واکنش‌هایشان با متن قبلی می‌مانند. برای
+                تعیین شروع فصل، ابتدای عنوان # و فاصله بگذار.
+              </p>
+            ) : (
+              <label>
+                فایل PDF، EPUB، DOCX، TXT یا Markdown
+                <input
+                  type="file"
+                  accept=".pdf,.epub,.txt,.md,.markdown,.docx"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f)
+                      work(async () => {
+                        const result = await extract(f, working);
+                        if (!result) return;
+                        const input = prepare(result.body, false);
+                        const fallback = clean(f.name.replace(/\.[^.]+$/, ""));
+                        name(
+                          clean(result.title).replace(
+                            /^(untitled|unknown|microsoft word.*)$/i,
+                            "",
+                          ) || fallback,
+                        );
+                        by(clean(result.author));
+                        text(input.body);
+                        notes(
+                          [input.foot, result.foot].filter(Boolean).join("\n"),
+                        );
+                        theme(null);
+                        dir("auto");
+                      });
+                  }}
+                />
+              </label>
+            )}
             {busy && <p role="status">{busy}</p>}
             <div className="line">
               <input
@@ -877,7 +965,7 @@ function App() {
               disabled={!!proposal}
               onClick={() => work(add)}
             >
-              {busy || "افزودن و خواندن"}
+              {busy || (editing ? "ذخیرهٔ تغییرات" : "افزودن و خواندن")}
             </button>
           </fieldset>
         </Panel>
@@ -892,12 +980,18 @@ function App() {
               <button
                 className="primary"
                 disabled={!!busy || !runsReady}
-                onClick={() => work(() => start(pick, runs[0]))}
+                onClick={() => work(() => start(pick, latest))}
               >
-                {busy || "ادامهٔ خواندن"}
+                {busy || (latest ? "ادامهٔ خواندن" : "شروع خواندن")}
               </button>
               <button disabled={!!busy} onClick={() => work(() => start(pick))}>
                 خوانش جدید
+              </button>
+              <button
+                disabled={!!busy}
+                onClick={() => work(() => editor(pick))}
+              >
+                ویرایش کتاب
               </button>
               <button
                 disabled={!!busy}
@@ -930,17 +1024,71 @@ function App() {
               </button>
             </div>
           </div>
+          {pick.archived && (
+            <button
+              className="danger"
+              disabled={!!busy || !runsReady}
+              onClick={() => {
+                if (
+                  confirm(
+                    "«" +
+                      pick.title +
+                      "» و تمام نسخه‌ها، خوانش‌ها و واکنش‌هایش برای همیشه حذف شوند؟ این کار برگشت ندارد.",
+                  )
+                )
+                  work(async () => {
+                    await eraseArchive(pick.id);
+                    show("");
+                    choose(null);
+                  });
+              }}
+            >
+              حذف دائمی کتاب
+            </button>
+          )}
           <h3>خوانش‌ها</h3>
           {runs.map((r, i) => (
-            <button
-              disabled={!!busy}
-              className="line run"
-              key={r.id}
-              onClick={() => work(() => start(pick, r))}
-            >
-              <span>{r.done ? "تمام‌شده" : "قطعهٔ " + fa(r.i + 1)}</span>
-              <small>{new Date(r.time).toLocaleString("fa-IR")}</small>
-            </button>
+            <div className="runRow" key={r.id}>
+              <button
+                disabled={!!busy}
+                className="line run"
+                key={r.id}
+                onClick={() => work(() => start(pick, r))}
+              >
+                <span>{r.done ? "تمام‌شده" : "قطعهٔ " + fa(r.i + 1)}</span>
+                <small>
+                  {(r.rev || "") !== (pick.rev || "") ? "نسخهٔ قبلی · " : ""}
+                  {new Date(r.time).toLocaleString("fa-IR")}
+                </small>
+              </button>
+              {!r.hasReaction && !r.final?.trim() && (
+                <button
+                  disabled={!!busy}
+                  className="danger"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        "این خوانش فقط در صورت نداشتن واکنش حذف می‌شود. ادامه می‌دهی؟",
+                      )
+                    )
+                      work(async () => {
+                        await removeEmpty(pick.id, r.id);
+                        if (
+                          latest?.id === r.id &&
+                          !runs.some(
+                            (a) =>
+                              a.id !== r.id &&
+                              (a.rev || "") === (pick.rev || ""),
+                          )
+                        )
+                          await put("books", pick.id, { progress: 0 });
+                      });
+                  }}
+                >
+                  حذف خوانش خالی
+                </button>
+              )}
+            </div>
           ))}
         </Panel>
       )}

@@ -71,6 +71,7 @@ host.receive = (list) => {
   s.list = list;
   info();
   if ($("modal").open && !$("review").hidden) review();
+  if ($("recap").open) window.showMemories?.();
 };
 function save() {
   host.persist(s);
@@ -341,6 +342,7 @@ function loadNote() {
   fit();
 }
 function go(i) {
+  window.clearGloss?.();
   stopMotion();
   const changed = i < section.start || i >= section.end;
   if (changed) {
@@ -466,12 +468,17 @@ for (let emoji of [
 document.addEventListener("pointerdown", (e) => {
   if (
     document.activeElement === A &&
-    e.target.closest("#next,#prev,#reactions,#jump,#book,#grip")
+    e.target.closest("#next,#prev,#reactions,#jump,#grip")
   )
     e.preventDefault();
 });
 document.addEventListener("keydown", (e) => {
-  if (document.querySelector("dialog[open]") || e.isComposing) return;
+  if (
+    document.querySelector("dialog[open]") ||
+    e.isComposing ||
+    (!$("gloss").hidden && e.key === "Escape")
+  )
+    return;
   if (!$("panel").hidden) {
     if (e.key === "Escape") toggle();
     return;

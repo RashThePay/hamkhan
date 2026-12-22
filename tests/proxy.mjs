@@ -87,7 +87,7 @@ test("real node http server: GET, POST, unsupported methods, no identity leak", 
   t.after(() => server.close());
   const url = "http://127.0.0.1:" + server.address().port + "/api/doona";
   const health = await fetch(url);
-  assert.deepEqual(await health.json(), { ok: true, version: "0.2.1" });
+  assert.deepEqual(await health.json(), { ok: true, version: "0.3.1" });
   const post = await fetch(url, { method: "POST", body: '{"check":true}' });
   assert.equal(post.status, 401);
   assert.ok((await post.json()).error);
@@ -184,4 +184,46 @@ test("only metadata and design, no segmentation or model rewriting", async () =>
     heads: [2],
     exclude: [],
   });
+});
+for (const task of ["meaning", "retry", "near", "chapter"]) {
+  test(
+    task + " gets a bounded contextual prompt and a plain reply",
+    async () => {
+      const sample = '{"selection":"portmanteau","before":"the old "}';
+      const [status, value] = await handle(
+        { ...req, body: { model: req.body.model, task, lang: "en", sample } },
+        env,
+        good,
+        async (url, o) => {
+          const q = JSON.parse(o.body);
+          assert.equal(q.messages[1].content, sample);
+          assert.equal(q.max_completion_tokens, 2048);
+          const prompt = q.messages[0].content;
+          if (task === "meaning" || task === "retry") {
+            assert.match(prompt, /50 words/);
+            assert.match(prompt, /English/);
+            assert.match(prompt, /archaic/);
+          }
+          if (task === "retry") assert.match(prompt, /last answer/);
+          return {
+            ok: true,
+            json: async () => ({
+              choices: [{ message: { content: " A travelling case. " } }],
+            }),
+          };
+        },
+      );
+      assert.equal(status, 200);
+      assert.deepEqual(value, { answer: "A travelling case." });
+    },
+  );
+}
+test("unsupported tasks never call Doona", async () => {
+  const [status] = await handle(
+    { ...req, body: { ...req.body, task: "unknown" } },
+    env,
+    good,
+    () => assert.fail(),
+  );
+  assert.equal(status, 400);
 });

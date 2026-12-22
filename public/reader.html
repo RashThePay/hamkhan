@@ -593,7 +593,24 @@
     #toc[hidden]{display:none}
     @media(max-width:850px){#toc span{display:none}#toc{min-width:34px;padding:4px}header{gap:2px}}
     @media(max-width:520px){header #count{position:static;transform:none;padding:0 3px;white-space:normal;font-size:11px;flex-shrink:1}header #home,header #foot{min-width:28px;padding:0 3px}#tools #guide{display:none}}
-    </style>
+    
+ #gloss{position:fixed;z-index:20;max-width:min(360px,94vw);max-height:55dvh;overflow:auto;background:var(--paper);color:var(--ink);border:1px solid var(--rule);border-radius:13px;box-shadow:0 6px 26px #0002;line-height:1.9;font-size:15px}
+ #gloss.expanded{padding:10px 14px;width:min(360px,94vw)}
+ #gloss button,#recap button{font-size:14px;color:var(--green)}
+ #explain{background:var(--green);color:var(--color)!important}
+ #gloss .row,#recap .row{flex-wrap:wrap}
+ #explanation,#recapText{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.95}
+ #glossQuote{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;color:var(--gold)}
+ #recap{width:min(480px,94vw)}
+ #recap h3{margin:0}
+ #memories blockquote,#lastRead{padding:8px 12px;border-inline-start:3px solid var(--rule);margin:7px 0;color:var(--low);font-size:14px;overflow-wrap:anywhere}
+ #memories p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 14px}
+ #recap small,#gloss small{color:var(--low);font-size:12px}
+ #recapText{margin-top:8px}
+ #recap .request{border:1px solid var(--rule);flex:1}
+ #recall{color:var(--green)}
+ @media(max-width:680px){#tools #guide{display:none}header #count{position:static;transform:none;padding:0 2px;white-space:normal;flex-shrink:1}#tools #recall{padding:0 4px;min-width:30px}}
+ </style>
   <div id="app">
     <header>
       <button
@@ -605,6 +622,7 @@
       ><button id="toc" title="فهرست فصل‌ها" hidden data-icon="M4 6h2m4 0h10M4 12h2m4 0h10M4 18h2m4 0h10"><span id="chapterLabel" dir="auto"></span></button><button id="count" title="تغییر واحد پیشرفت"></button>
       <div class="grow"></div>
       <div class="row" id="tools">
+        <button id="recall" title="کجا بودیم؟" data-icon="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l3 2"></button>
         <button
           id="guide"
           title="راهنما"
@@ -678,7 +696,9 @@
         <option value="90">90</option>
       </select></label
     >
-    <div id="controls"></div>
+    <label>زبان پاسخ «یعنی چی؟»<select id="answerLang"><option value="fa">فارسی</option><option value="en">English</option></select></label>
+<div class="small">با انتخاب متن و زدن «یعنی چی؟»، عبارت و کمی از متن آشکارشدهٔ اطراف آن به دونا می‌رود. پاسخ دوم شامل پاسخ قبلی هم هست. یادداشت‌ها ارسال نمی‌شوند.</div>
+<div id="controls"></div>
     <hr />
     <button class="solid" id="prefs">دریافت تنظیمات</button
     ><button id="importOpt">بارگذاری تنظیمات</button
@@ -724,5 +744,18 @@
     </div>
   </dialog>
   <dialog id="contents" aria-labelledby="tocHeading"><div class="row"><strong id="tocHeading">فهرست فصل‌ها</strong><button id="tocClose" aria-label="بستن فهرست">بستن ×</button></div><div id="chapterList"></div></dialog>
-<script src="/reader.js"></script>
+<div id="gloss" hidden>
+<button id="explain" title="توضیح کوتاه با دونا">یعنی چی؟</button>
+<div id="glossBody" hidden>
+<div class="row"><bdi id="glossQuote"></bdi><button id="glossClose" aria-label="بستن معنی">×</button></div>
+<div dir="auto" role="status" id="explanation"></div>
+<div class="row"><button id="retryMeaning">هنوز نفهمیدم</button><button id="switchLanguage">EN</button></div>
+</div></div>
+<dialog id="recap" aria-labelledby="recapHeading"><div class="row"><h3 id="recapHeading">کجا بودیم؟</h3><button id="recapClose">بستن ×</button></div>
+<small>قطعهٔ فعلی</small><div dir="auto" id="lastRead"></div>
+<small>آخرین واکنش‌ها</small><div id="memories"></div>
+<div class="row"><button class="request" id="near">همین حوالی</button><button class="request" id="chapter">این فصل تا اینجا</button></div>
+<small id="scope"></small><div id="recapText" dir="auto" role="status"></div>
+</dialog>
+<script src="/reader.js"></script><script src="/help.js"></script>
 </html>

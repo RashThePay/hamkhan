@@ -383,3 +383,23 @@ input[type="checkbox"] {
   flex-shrink: 0;
   accent-color: var(--accent);
 }
+.danger {
+  color: #9e3734;
+  border: 1px solid #e8c8c0;
+  font-size: 13px;
+}
+.runRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.runRow .run {
+  flex: 1;
+  min-width: 175px;
+}
+.versionHint {
+  font-size: 14px;
+  color: var(--muted);
+}
